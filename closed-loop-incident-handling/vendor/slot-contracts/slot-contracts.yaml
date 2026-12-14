@@ -1,0 +1,541 @@
+# Source of truth for the request and response contract of each OTel slot,
+# keyed by slot and generation. tools/bplint (DA006, DA007) checks every
+# Model call fence against the in-use contracts; tools/site/render_serving.py
+# renders them on the serving page ("Slot contracts", `make render`).
+# Candidate contracts are data only: no page may declare them, and the
+# serving page never shows them. Contracts follow the model cards; none has
+# been run against a live server. otel-telco-blueprints-impl vendors this
+# file byte for byte (vendor/slot-contracts/PROVENANCE.txt).
+#
+# Field rules: paths use "." for object keys and "[]" for every array
+# element. A rule covers its subtree. "fixed" carries the one allowed value;
+# "required", "optional" and "forbidden" carry none. The served model name is
+# never a request rule: it lives in model_alias, and a request's "model" must
+# equal it.
+
+contracts:
+  - id: llm-large@2.0
+    slot: llm-large
+    generation: "2.0"
+    status: in-use
+    checkpoints:
+      - id: OTel-2.0-LLM-31B-IT
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT
+        revision: null
+    model_alias: otel-llm
+    method: POST
+    path: /v1/chat/completions
+    request:
+      - {path: messages, rule: required}
+      - {path: tools, rule: optional}
+      - {path: tool_choice, rule: optional}
+      - {path: response_format, rule: optional}
+      - {path: temperature, rule: optional}
+      - {path: max_tokens, rule: optional}
+    template:
+      location: server-flag
+      target: none
+      parts: []
+      variables: []
+    response:
+      - {path: "choices[].message", rule: required}
+      - {path: "choices[].index", rule: required}
+      - {path: "choices[].finish_reason", rule: required}
+      - {path: id, rule: optional}
+      - {path: object, rule: optional}
+      - {path: created, rule: optional}
+      - {path: model, rule: optional}
+      - {path: usage, rule: optional}
+    readout:
+      kind: chat-message
+      labels: []
+      floor: none
+      abstain_phrases: []
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-2.0-LLM-31B-IT
+
+  - id: llm-small@1.x
+    slot: llm-small
+    generation: "1.x"
+    status: in-use
+    checkpoints:
+      - id: OTel-LLM-4B-IT
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-LLM-4B-IT
+        revision: null
+    model_alias: otel-llm-small
+    method: POST
+    path: /v1/chat/completions
+    request:
+      - {path: messages, rule: required}
+      - {path: response_format, rule: optional}
+      - {path: temperature, rule: optional}
+      - {path: max_tokens, rule: optional}
+      - {path: tools, rule: forbidden}
+      - {path: tool_choice, rule: forbidden}
+      - {path: functions, rule: forbidden}
+    template:
+      location: none
+      target: none
+      parts: []
+      variables: []
+    response:
+      - {path: "choices[].message", rule: required}
+      - {path: "choices[].index", rule: required}
+      - {path: "choices[].finish_reason", rule: required}
+      - {path: id, rule: optional}
+      - {path: object, rule: optional}
+      - {path: created, rule: optional}
+      - {path: model, rule: optional}
+      - {path: usage, rule: optional}
+    readout:
+      kind: chat-message
+      labels: []
+      floor: none
+      abstain_phrases: []
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-LLM-4B-IT
+
+  - id: decision@2.0
+    slot: decision
+    generation: "2.0"
+    status: in-use
+    checkpoints:
+      - id: OTel-2.0-Decision-26B-A4B-4bit
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit
+        revision: null
+    model_alias: otel-decision
+    method: POST
+    path: /v1/chat/completions
+    request:
+      - {path: temperature, rule: fixed, value: 0}
+      - {path: max_tokens, rule: fixed, value: 1}
+      - {path: logprobs, rule: fixed, value: true}
+      - {path: top_logprobs, rule: fixed, value: 64}
+      - {path: chat_template_kwargs.enable_thinking, rule: fixed, value: false}
+      - {path: messages, rule: required}
+      - {path: tools, rule: forbidden}
+      - {path: tool_choice, rule: forbidden}
+    template:
+      location: caller
+      target: messages
+      parts:
+        - role: system
+          lines:
+            - "You are a typed decision engine. Reply with exactly one answer label (a single letter or number) and nothing else. Do not explain."
+        - role: user
+          lines:
+            - "State:"
+            - "{state}"
+            - "Question: {question}"
+            - "Options:"
+            - "{options}"
+            - "Answer with the letter only."
+      variables:
+        - {name: state, kind: json-object-line}
+        - {name: question, kind: line}
+        - {name: options, kind: lettered-lines}
+    response:
+      - {path: "choices[].message.content", rule: required}
+      - {path: "choices[].logprobs.content[].token", rule: required}
+      - {path: "choices[].logprobs.content[].logprob", rule: required}
+      - {path: "choices[].logprobs.content[].top_logprobs[].token", rule: required}
+      - {path: "choices[].logprobs.content[].top_logprobs[].logprob", rule: required}
+      - {path: "choices[].logprobs.content[].top_logprobs[].bytes", rule: optional}
+      - {path: "choices[].logprobs.content[].bytes", rule: optional}
+      - {path: "choices[].message.role", rule: optional}
+      - {path: "choices[].index", rule: optional}
+      - {path: "choices[].finish_reason", rule: optional}
+      - {path: id, rule: optional}
+      - {path: object, rule: optional}
+      - {path: created, rule: optional}
+      - {path: model, rule: optional}
+      - {path: usage, rule: optional}
+    readout:
+      kind: logprob-letters
+      labels: [LOOK, NOTIFY, REVIEW, ACT, STOP]
+      floor: label-mass
+      abstain_phrases: []
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit
+
+  - id: safety@1.x
+    slot: safety
+    generation: "1.x"
+    status: in-use
+    checkpoints:
+      - id: OTel-LLM-12B-Safety
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety
+        revision: null
+      - id: OTel-LLM-8.3B-Safety
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Safety
+        revision: null
+    model_alias: otel-safety
+    method: POST
+    path: /v1/completions
+    request:
+      - {path: temperature, rule: fixed, value: 0}
+      - {path: prompt, rule: required}
+      - {path: max_tokens, rule: required}
+      - {path: messages, rule: forbidden}
+    template:
+      location: caller
+      target: prompt
+      parts:
+        - role: null
+          lines:
+            - "You are a precise telecom assistant in a RAG pipeline."
+            - "Use only the retrieved context to answer."
+            - ""
+            - "User Question"
+            - "{question}"
+            - ""
+            - "Retrieved Contexts"
+            - "{contexts}"
+            - ""
+            - "Answer:"
+      variables:
+        - {name: question, kind: line}
+        - {name: contexts, kind: numbered-contexts}
+    response:
+      - {path: "choices[].text", rule: required}
+      - {path: "choices[].index", rule: optional}
+      - {path: "choices[].finish_reason", rule: optional}
+      - {path: id, rule: optional}
+      - {path: object, rule: optional}
+      - {path: created, rule: optional}
+      - {path: model, rule: optional}
+      - {path: usage, rule: optional}
+    readout:
+      kind: abstain-phrase
+      labels: []
+      floor: none
+      # Verbatim from the Safety evidence check table on the safety and
+      # autonomy gating page; a test keeps the two lists equal.
+      abstain_phrases:
+        - "I do not have enough information based on the provided context to answer your question."
+        - "Answer not found in the retrieved context."
+        - "I was unable to find information to answer your question, you can try rephrasing and asking again."
+        - "Not found in context"
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-LLM-12B-Safety
+      - https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Safety
+
+  - id: classification@1.x
+    slot: classification
+    generation: "1.x"
+    status: in-use
+    checkpoints:
+      - id: OTel-LLM-8.3B-Classification
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification
+        revision: null
+    model_alias: otel-classification
+    method: POST
+    path: /classify
+    request:
+      - {path: input, rule: required}
+    template:
+      location: none
+      target: none
+      parts: []
+      variables: []
+    response:
+      - {path: "data[].index", rule: required}
+      - {path: "data[].label", rule: required}
+      - {path: "data[].probs", rule: required}
+      - {path: "data[].num_classes", rule: required}
+      - {path: object, rule: optional}
+      - {path: id, rule: optional}
+      - {path: created, rule: optional}
+      - {path: model, rule: optional}
+      - {path: usage, rule: optional}
+    readout:
+      kind: classify-probs
+      labels: []
+      floor: none
+      abstain_phrases: []
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-LLM-8.3B-Classification
+
+  - id: embedding@1.x
+    slot: embedding
+    generation: "1.x"
+    status: in-use
+    checkpoints:
+      - id: OTel-Embedding-600M
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-Embedding-600M
+        revision: null
+      - id: OTel-Embedding-8B
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-Embedding-8B
+        revision: null
+      - id: OTel-Embedding-335M
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-Embedding-335M
+        revision: null
+    model_alias: otel-embedding
+    method: POST
+    path: /v1/embeddings
+    request:
+      - {path: input, rule: required}
+      - {path: encoding_format, rule: fixed, value: float}
+    template:
+      location: none
+      target: none
+      parts: []
+      variables: []
+    response:
+      - {path: "data[].index", rule: required}
+      - {path: "data[].embedding", rule: required}
+      - {path: "data[].object", rule: optional}
+      - {path: object, rule: optional}
+      - {path: model, rule: optional}
+      - {path: id, rule: optional}
+      - {path: created, rule: optional}
+      - {path: usage, rule: optional}
+    readout:
+      kind: vector
+      labels: []
+      floor: none
+      abstain_phrases: []
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-Embedding-600M
+      - https://huggingface.co/farbodtavakkoli/OTel-Embedding-8B
+      - https://huggingface.co/farbodtavakkoli/OTel-Embedding-335M
+
+  - id: reranker@1.x
+    slot: reranker
+    generation: "1.x"
+    status: in-use
+    checkpoints:
+      - id: OTel-Reranker-0.6B
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-Reranker-0.6B
+        revision: null
+      - id: OTel-Reranker-4B
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-Reranker-4B
+        revision: null
+    model_alias: otel-reranker
+    method: POST
+    path: /rerank
+    request:
+      - {path: query, rule: required}
+      - {path: documents, rule: required}
+      - {path: top_n, rule: required}
+    template:
+      location: none
+      target: none
+      parts: []
+      variables: []
+    response:
+      - {path: "results[].index", rule: required}
+      - {path: "results[].relevance_score", rule: required}
+      - {path: "results[].document", rule: optional}
+      - {path: id, rule: optional}
+      - {path: model, rule: optional}
+      - {path: usage, rule: optional}
+    readout:
+      kind: rerank-order
+      labels: []
+      floor: none
+      abstain_phrases: []
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-Reranker-0.6B
+      - https://huggingface.co/farbodtavakkoli/OTel-Reranker-4B
+
+  # Candidates: read from the model cards, used by no page. Each lists what
+  # the cards leave open in "unconfirmed".
+
+  - id: llm-large@2.5
+    slot: llm-large
+    generation: "2.5"
+    status: candidate
+    checkpoints:
+      - id: OTel-2.5-LLM-GRPO-Checkpoint
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-GRPO-Checkpoint
+        revision: e9618317331e8b3ec620cc0a1a3e4c5f43993e35
+      - id: OTel-2.5-LLM-SFT-Checkpoint
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint
+        revision: d475a5b3a7aba3e725f451c3d60deaf504e4a60f
+    model_alias: otel-llm
+    method: POST
+    path: /v1/chat/completions
+    request:
+      - {path: messages, rule: required}
+      - {path: tools, rule: optional}
+      - {path: tool_choice, rule: optional}
+      - {path: response_format, rule: optional}
+      - {path: temperature, rule: optional}
+      - {path: max_tokens, rule: optional}
+      - {path: chat_template_kwargs.reasoning_strength, rule: optional}
+    template:
+      location: server-flag
+      target: none
+      parts: []
+      variables: []
+    response:
+      - {path: "choices[].message", rule: required}
+      - {path: "choices[].message.reasoning", rule: optional}
+      - {path: "choices[].index", rule: required}
+      - {path: "choices[].finish_reason", rule: required}
+      - {path: id, rule: optional}
+      - {path: object, rule: optional}
+      - {path: created, rule: optional}
+      - {path: model, rule: optional}
+      - {path: usage, rule: optional}
+    readout:
+      kind: chat-message
+      labels: []
+      floor: none
+      abstain_phrases: []
+    runtime:
+      engine: vllm
+      min_version: "0.28"
+    unconfirmed:
+      - about: sampling
+        note: "The OTel card sets temperature 0.2; the base model recipe sets temperature 1.0, top_p 0.95 and top_k 64, and says not to run it greedy."
+      - about: runtime
+        note: "Whether the next Red Hat AI Inference fast release serves this architecture."
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-GRPO-Checkpoint
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint
+
+  - id: decision@2.5
+    slot: decision
+    generation: "2.5"
+    status: candidate
+    checkpoints:
+      - id: OTel-2.5-Decison-Checkpoint
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-Checkpoint
+        revision: fd49a220d1c69aa995dac1b749d944b9ec1005a7
+    # The request body carries no "model" field, so there is no alias to check.
+    model_alias: null
+    method: POST
+    path: /v1/systemone
+    request:
+      - {path: state, rule: required}
+      - {path: questions, rule: required}
+      - {path: images, rule: optional}
+      - {path: messages, rule: forbidden}
+      - {path: top_logprobs, rule: forbidden}
+      - {path: temperature, rule: forbidden}
+    template:
+      location: runtime
+      target: none
+      parts: []
+      variables: []
+    response:
+      - {path: answers, rule: required}
+      - {path: model, rule: optional}
+      - {path: usage, rule: optional}
+      - {path: latency_ms, rule: optional}
+    readout:
+      kind: systemone-probabilities
+      labels: [LOOK, NOTIFY, REVIEW, ACT, STOP]
+      floor: confidence
+      abstain_phrases: []
+    runtime:
+      engine: strands-decider
+      min_version: null
+    unconfirmed:
+      - about: weights
+        note: "Whether the main weights are a merged model or the base model plus the adapter."
+      - about: readout
+        note: "Which of the two decision readout files the runtime loads."
+      - about: temperature
+        note: "Whether the readout temperature was fitted again after fine-tuning or kept from the base model."
+      - about: runtime
+        note: "No upstream vLLM support for this layout; the card serves it with strands-decider only."
+      - about: authentication
+        note: "The strands-decider built-in server has no authentication; something in front of it must add it."
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-Checkpoint
+
+  - id: embedding@2.5
+    slot: embedding
+    generation: "2.5"
+    status: candidate
+    checkpoints:
+      - id: OTel-2.5-Embedding-Checkpoint
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-Checkpoint
+        revision: 072b21facb34404ba5b379b5283fcec4d6b26c66
+    model_alias: otel-embedding
+    method: POST
+    path: /v1/embeddings
+    request:
+      - {path: input, rule: required}
+      - {path: encoding_format, rule: fixed, value: float}
+    template:
+      location: caller
+      target: input
+      parts:
+        - role: query
+          lines:
+            - "task: search result | query: {text}"
+        - role: document
+          lines:
+            - "title: none | text: {text}"
+      variables:
+        - {name: text, kind: line}
+    response:
+      - {path: "data[].index", rule: required}
+      - {path: "data[].embedding", rule: required}
+      - {path: "data[].object", rule: optional}
+      - {path: object, rule: optional}
+      - {path: model, rule: optional}
+      - {path: id, rule: optional}
+      - {path: created, rule: optional}
+      - {path: usage, rule: optional}
+    readout:
+      kind: vector
+      labels: []
+      floor: none
+      abstain_phrases: []
+    runtime:
+      engine: vllm
+      min_version: "0.32"
+    unconfirmed:
+      - about: dimensions
+        note: "Whether vLLM accepts the dimensions parameter to shorten the 768-value vector for this architecture."
+      - about: prompts
+        note: "Whether vLLM applies the sentence-transformers query and document prompts, or the caller must add them."
+      - about: parity
+        note: "Whether vLLM and sentence-transformers return the same vectors for the same text."
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-Checkpoint
+
+  - id: reranker@2.5
+    slot: reranker
+    generation: "2.5"
+    status: candidate
+    checkpoints:
+      - id: OTel-2.5-Reranker-Checkpoint
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-Checkpoint
+        revision: 160a0f251c521b203d629e3f05f3f682cdc1c196
+    model_alias: otel-reranker
+    method: POST
+    path: /rerank
+    request:
+      - {path: query, rule: required}
+      - {path: documents, rule: required}
+      - {path: top_n, rule: required}
+    template:
+      location: server-flag
+      target: none
+      parts: []
+      variables: []
+    response:
+      - {path: "results[].index", rule: required}
+      - {path: "results[].relevance_score", rule: required}
+      - {path: "results[].document", rule: optional}
+      - {path: id, rule: optional}
+      - {path: model, rule: optional}
+      - {path: usage, rule: optional}
+    readout:
+      kind: rerank-order
+      labels: []
+      floor: none
+      abstain_phrases: []
+    unconfirmed:
+      - about: scores
+        note: "Whether vLLM returns raw logits or sigmoid values between 0 and 1 for this model."
+      - about: serving
+        note: "Whether the score template and remote model code serve end to end on the current vLLM image."
+    sources:
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-Checkpoint

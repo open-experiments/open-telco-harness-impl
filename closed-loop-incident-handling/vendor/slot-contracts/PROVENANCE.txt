@@ -1,0 +1,25 @@
+Vendored OTel slot contracts
+
+Each file below is copied byte for byte from the docs repository at the commit
+shown. Do not edit these files: update them by copying both files from a newer
+commit and changing the commit and sha256 here.
+tests/schema/test_slot_contracts.py pins both and checks the closed-loop tapes
+and the gate's Decision request against the decision@2.0 contract. The Safety
+contract is carried but not checked, because this project has no Safety call
+yet.
+
+File: slot-contracts.yaml
+Description: Request and response contract of each OTel slot, keyed by slot and generation
+Source repository: https://github.com/ravisharma5/otel-telco-blueprints
+Source path: data/serving/slot-contracts.yaml
+Source commit: 676addd61a84d5ea1b2e5b0acf4d05128b896b08
+sha256: 4494a2e3508257607de8b4f1b730fd898621d5eb8ddbb3f47d7362986c7093a8
+Licence: Apache-2.0 (same as the source repository's code)
+
+File: slot-contracts.schema.json
+Description: JSON Schema (draft 2020-12) for slot-contracts.yaml; self-contained
+Source repository: https://github.com/ravisharma5/otel-telco-blueprints
+Source path: schemas/slot-contracts.schema.json
+Source commit: 676addd61a84d5ea1b2e5b0acf4d05128b896b08
+sha256: 476521fc9b09a15d0ff9aeaa9cede711cc1e1be5606fa7d4dcb001ba07c0e79e
+Licence: Apache-2.0 (same as the source repository's code)
