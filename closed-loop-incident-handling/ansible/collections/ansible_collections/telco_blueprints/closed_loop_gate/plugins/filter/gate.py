@@ -1,4 +1,4 @@
-# Copyright The OTel telco blueprints contributors
+# Copyright The Open Telco (OTel) Production Harness contributors
 # SPDX-License-Identifier: Apache-2.0
 """Gate decision filters.
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/closed-loop/schemas/stage-register.schema.json",
+  "$id": "https://open-telco-harness.invalid/closed-loop/schemas/stage-register.schema.json",
   "title": "Closed-loop stage register",
   "description": "Current rollout stage per use case and risk class, with the history of every change. A confirmed false ACT drops the matching entry one stage.",
   "type": "object",

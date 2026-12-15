@@ -1,8 +1,8 @@
-OTel Telco Production Blueprints: Reference Implementations
+Open Telco (OTel) Production Harness: Reference Implementations
 
-This repository holds reference implementations of the OTel telco blueprints
-(https://ravisharma5.github.io/otel-telco-blueprints/). "OTel" means the OTel
-model family, not OpenTelemetry.
+This repository holds reference implementations of the Open Telco (OTel)
+Production Harness (https://open-experiments.github.io/open-telco-harness/).
+"OTel" means the OTel model family, not OpenTelemetry.
 
 Licences
 - Code (Python, Ansible, schemas, configuration, tests): Apache License 2.0,

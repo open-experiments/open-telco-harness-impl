@@ -4,7 +4,7 @@ name: closed_loop_gate
 version: 0.1.0
 readme: README.md
 authors:
-  - OTel telco blueprints contributors
+  - Open Telco (OTel) Production Harness contributors
 description: Gate decision and stage register filters for the governed closed loop.
 license:
   - Apache-2.0
@@ -12,7 +12,7 @@ tags:
   - networking
   - telco
   - gating
-repository: https://github.com/ravisharma5/otel-telco-blueprints-impl
+repository: https://github.com/open-experiments/open-telco-harness-impl
 dependencies: {}
 build_ignore:
   - "**/__pycache__"

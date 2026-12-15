@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/closed-loop/schemas/audit-record.schema.json",
+  "$id": "https://open-telco-harness.invalid/closed-loop/schemas/audit-record.schema.json",
   "title": "Closed-loop audit record",
   "description": "One record per action request, written by the audit job at the end of the workflow. A failed record leads with the failure.",
   "type": "object",

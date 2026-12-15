@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/closed-loop/schemas/workflow.schema.json",
+  "$id": "https://open-telco-harness.invalid/closed-loop/schemas/workflow.schema.json",
   "title": "Closed-loop gate workflow graph",
   "description": "AAP-shaped workflow: job, approval, and check nodes linked on success, failure, or always. Paths are relative to ansible/. Graph references (unique identifiers, existing link targets) are checked by services/common/workflow_check.py.",
   "type": "object",

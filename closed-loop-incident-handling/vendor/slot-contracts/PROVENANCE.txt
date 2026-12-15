@@ -10,16 +10,16 @@ yet.
 
 File: slot-contracts.yaml
 Description: Request and response contract of each OTel slot, keyed by slot and generation
-Source repository: https://github.com/ravisharma5/otel-telco-blueprints
+Source repository: https://github.com/open-experiments/open-telco-harness
 Source path: data/serving/slot-contracts.yaml
-Source commit: 676addd61a84d5ea1b2e5b0acf4d05128b896b08
-sha256: 4494a2e3508257607de8b4f1b730fd898621d5eb8ddbb3f47d7362986c7093a8
+Source commit: 8cf15a707f3b7f892fee7d502d0f37d7ef230676
+sha256: 6a6f0ebc059cce88734309ffedb5a16d16259f2772aaac1816cfb3088c70ff4f
 Licence: Apache-2.0 (same as the source repository's code)
 
 File: slot-contracts.schema.json
 Description: JSON Schema (draft 2020-12) for slot-contracts.yaml; self-contained
-Source repository: https://github.com/ravisharma5/otel-telco-blueprints
+Source repository: https://github.com/open-experiments/open-telco-harness
 Source path: schemas/slot-contracts.schema.json
-Source commit: 676addd61a84d5ea1b2e5b0acf4d05128b896b08
-sha256: 476521fc9b09a15d0ff9aeaa9cede711cc1e1be5606fa7d4dcb001ba07c0e79e
+Source commit: 8cf15a707f3b7f892fee7d502d0f37d7ef230676
+sha256: e70a10add1792efcc43c14d92f99595fdc2d464bef72fbf52c71c7f214653764
 Licence: Apache-2.0 (same as the source repository's code)
