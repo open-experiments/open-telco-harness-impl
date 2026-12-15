@@ -1,7 +1,7 @@
 [project]
 name = "closed-loop-incident-handling"
 version = "0.1.0"
-description = "Governed closed loop reference implementation for the OTel telco blueprints (offline replay first)"
+description = "Governed closed loop reference implementation for the Open Telco (OTel) Production Harness (offline replay first)"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"

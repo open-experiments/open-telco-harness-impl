@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/closed-loop/schemas/tape.schema.json",
+  "$id": "https://open-telco-harness.invalid/closed-loop/schemas/tape.schema.json",
   "title": "Closed-loop replay tape",
   "description": "One fictitious incident: fixtures for the mocks, the planner's scripted steps, recorded Decision labels, approvals, and the expected end state and trajectory. The harness loads fixtures, approvals, and recorded labels; the planner runs tool_call, action_request, and final_reply steps; the harness runs sme_confirmation steps. Each action_request.request is also validated against vendor/decision-gate.schema.json. Terms follow docs/metrics-glossary.md.",
   "type": "object",

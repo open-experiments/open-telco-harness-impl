@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/closed-loop/schemas/policy.schema.json",
+  "$id": "https://open-telco-harness.invalid/closed-loop/schemas/policy.schema.json",
   "title": "Closed-loop gate policy",
   "description": "Operator policy the gate applies: letter map, ceilings, approvers, approved playbooks, REVIEW band semantics, and named threshold parameters. Every parameter is pending operator SME sign-off: values configure a run and are not recommendations.",
   "type": "object",

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/closed-loop/schemas/report.schema.json",
+  "$id": "https://open-telco-harness.invalid/closed-loop/schemas/report.schema.json",
   "title": "Closed-loop replay report",
   "description": "report.json, the data behind report.md. Fixed sentences are consts so the report cannot drift from them. Terms follow docs/metrics-glossary.md.",
   "type": "object",
