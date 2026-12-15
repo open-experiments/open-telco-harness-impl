@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright The OTel telco blueprints contributors
+# Copyright The Open Telco (OTel) Production Harness contributors
 # SPDX-License-Identifier: Apache-2.0
 """Generate the gate evaluation tapes from the family templates.
 
