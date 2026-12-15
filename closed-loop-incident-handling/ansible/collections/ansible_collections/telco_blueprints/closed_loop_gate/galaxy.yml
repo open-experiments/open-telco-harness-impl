@@ -12,7 +12,7 @@ tags:
   - networking
   - telco
   - gating
-repository: https://github.com/ravisharma5/otel-telco-blueprints-impl
+repository: https://github.com/open-experiments/open-telco-harness-impl
 dependencies: {}
 build_ignore:
   - "**/__pycache__"

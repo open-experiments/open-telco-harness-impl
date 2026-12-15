@@ -1,11 +1,11 @@
 # Governed closed-loop incident handling
 
 This folder is the offline reference implementation of the
-[governed closed-loop incident handling recipe](https://ravisharma5.github.io/otel-telco-blueprints/recipes/agentic-operations/closed-loop-incident-handling/).
+[governed closed-loop incident handling recipe](https://open-experiments.github.io/open-telco-harness/recipes/agentic-operations/closed-loop-incident-handling/).
 An agent investigates through read-only tools and proposes action requests. A
 decision gate gives each request an outcome (LOOK, NOTIFY, REVIEW, ACT, or
 STOP) under the policy and the stage register. It follows the
-[decision gate skip table](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/architecture/decision-gate.md#when-the-gate-skips-the-decision-call):
+[decision gate skip table](https://github.com/open-experiments/open-telco-harness/blob/main/architecture/decision-gate.md#when-the-gate-skips-the-decision-call):
 only a `write_low` request at the recommend or act stage gets a Decision label;
 a rule decides every other request. Ansible jobs then carry out only what the
 outcome allows.
@@ -109,7 +109,7 @@ The gate validates every action request and every gate decision against
 
 ## Follow-ups
 
-The [decision gate page](https://github.com/ravisharma5/otel-telco-blueprints/blob/main/architecture/decision-gate.md)
+The [decision gate page](https://github.com/open-experiments/open-telco-harness/blob/main/architecture/decision-gate.md)
 describes more than this replay implements. Not built yet:
 
 - **Gate-side evidence check.** An evidence writer on the gateway's response
