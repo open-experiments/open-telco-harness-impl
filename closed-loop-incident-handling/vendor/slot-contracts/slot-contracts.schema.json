@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/schemas/slot-contracts.schema.json",
+  "$id": "https://open-telco-harness.invalid/schemas/slot-contracts.schema.json",
   "title": "Slot contracts",
   "description": "The request, prompt template, and readout contract of each OTel slot, keyed by slot and generation. Every Model call payload on the catalog pages is checked against the in-use contracts. Candidate contracts are data only. The schema is self-contained, so a copy validates on its own.",
   "type": "object",

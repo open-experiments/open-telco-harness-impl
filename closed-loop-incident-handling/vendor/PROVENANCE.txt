@@ -1,8 +1,8 @@
 Vendored file: decision-gate.schema.json
-Source repository: https://github.com/ravisharma5/otel-telco-blueprints
+Source repository: https://github.com/open-experiments/open-telco-harness
 Source path: schemas/decision-gate.schema.json
-Source commit: 5c650f92c9a1d229bf01c19ae43009dc2f787c32
-sha256: 11183faeb5f1eb9bd5f70251e11e9c72a52794bb090f48896c2e32fd9a0a5648
+Source commit: 8cf15a707f3b7f892fee7d502d0f37d7ef230676
+sha256: e367db5e655509c629be772dcd93b5253a9dc82e702b58920a44fe6fbf3d5ee1
 Licence: Apache-2.0 (same as the source repository's code)
 Copied byte for byte. Do not edit: update it by copying a newer commit's file
 and changing the commit and sha256 above. tests/schema/test_vendored_schema.py

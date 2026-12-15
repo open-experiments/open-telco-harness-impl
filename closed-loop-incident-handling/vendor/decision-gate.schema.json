@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://otel-telco-blueprints.invalid/schemas/decision-gate.schema.json",
+  "$id": "https://open-telco-harness.invalid/schemas/decision-gate.schema.json",
   "title": "Decision gate messages: action request and gate decision",
   "description": "An agent sends an action request. The orchestrator runs the gate and returns a gate decision. Thresholds are operator-set and referenced by policy_version, never carried in a message.",
   "oneOf": [

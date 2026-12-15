@@ -4,7 +4,7 @@
 # renders them on the serving page ("Slot contracts", `make render`).
 # Candidate contracts are data only: no page may declare them, and the
 # serving page never shows them. Contracts follow the model cards; none has
-# been run against a live server. otel-telco-blueprints-impl vendors this
+# been run against a live server. open-telco-harness-impl vendors this
 # file byte for byte (vendor/slot-contracts/PROVENANCE.txt).
 #
 # Field rules: paths use "." for object keys and "[]" for every array
