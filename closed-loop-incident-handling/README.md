@@ -10,7 +10,8 @@ only a `write_low` request at the recommend or act stage gets a Decision label;
 a rule decides every other request. Ansible jobs then carry out only what the
 outcome allows.
 
-Offline replay: planner-driven, recorded Decision labels, no model.
+Offline replay: planner-driven, recorded Decision 2.0 labels, no model. A
+Decision 2.5 replay is captured when a GPU is available.
 
 ## Quickstart
 
@@ -66,7 +67,7 @@ Thresholds and labels are pending operator SME sign-off; scenarios are fictitiou
 | Action orchestration | Ansible playbooks in `ansible/` and the workflow graph, run by `services/runner` with ansible-runner | Job templates and workflows in Ansible Automation Platform, or Automation Orchestrator |
 | Execution environment | The `closed-loop-ee` image, built with ansible-builder on UBI 9 | An Ansible Automation Platform execution environment |
 | Systems of record | Mocks of TM Forum alarm, trouble ticket, performance, and resource inventory APIs, plus device, SOC, inbox, and audit stores | Your OSS/BSS, ITSM, and device APIs |
-| Decision slot | Recorded labels in the tapes, only for requests the skip table sends to the Decision call | The OTel Decision model served on Red Hat AI Inference |
+| Decision slot | Recorded Decision 2.0 labels in the tapes, only for requests the skip table sends to the Decision call | The OTel Decision model behind the gateway |
 | Agent | The deterministic tape planner | An agent model calling the same gateway |
 
 Red Hat products show how the solution works. Any component can be replaced.
@@ -75,24 +76,51 @@ Red Hat products show how the solution works. Any component can be replaced.
 
 See [results/](results/README.md). Each dated report states its label source,
 the false-ACT label and outcome rates with 95% intervals, the trajectory check
-counts, and the failed actions.
+counts, and the failed actions. Every published replay uses recorded Decision
+2.0 labels.
 
 ## Going live later
 
 The live run is a profile change: copy [config/live.example.yml](config/live.example.yml)
-and set endpoints and tokens as environment variables only. `CLOSED_LOOP_AGENT_ENDPOINT`
-lets a model choose the tool calls. `CLOSED_LOOP_DECISION_ENDPOINT` and
-`CLOSED_LOOP_DECISION_MODEL` make the gate read labels from the Decision endpoint. No
-code changes.
+and set endpoints and tokens as environment variables only.
+`CLOSED_LOOP_AGENT_ENDPOINT` lets a model choose the tool calls. The gate
+calls the Decision slot only through the gateway, and only for requests the
+skip table leaves to the Decision call. No code changes.
 
-The gate builds the Decision request with the `decision_request` filter in the
-gate collection, following the readout the OTel Decision card asks for:
-`POST /v1/chat/completions` with `temperature` 0, `max_tokens` 1, `logprobs`
-and `top_logprobs` 64, `chat_template_kwargs: {"enable_thinking": false}`, and
-lettered options (A LOOK to E STOP) in the user message. The gate reads the
-first token's log probabilities. The replay never sends this request; the
-workflow tests send it to a fake endpoint and check its shape. Requests the
-skip table decides never reach the endpoint.
+| Variable | Meaning |
+|---|---|
+| `CLOSED_LOOP_DECISION_ENDPOINT` | Gateway base URL for the Decision slot (required in endpoint mode) |
+| `CLOSED_LOOP_DECISION_GENERATION` | `2.0` (default) or `2.5`: which Decision contract the gate follows |
+| `CLOSED_LOOP_DECISION_MODEL` | Plain served name, `otel-decision`; needed for 2.0 only, since 2.5 requests carry no `model` |
+| `CLOSED_LOOP_DECISION_REVISION` | Pinned checkpoint revision, recorded as `model_revision` in each gate decision; `unpinned` when unset |
+| `CLOSED_LOOP_DECISION_TOKEN` | Bearer token for the gateway; reaches the gate job only as an environment variable |
+
+A model name never carries a revision suffix. The revision has its own
+variable, and the runner rejects a model name with one.
+
+The two Decision paths:
+
+- **Decision 2.0.** The `decision_request` filter in the gate collection
+  builds the readout the OTel Decision card asks for: `POST
+  /v1/chat/completions` with `temperature` 0, `max_tokens` 1, `logprobs` and
+  `top_logprobs` 64, `chat_template_kwargs: {"enable_thinking": false}`, and
+  lettered options (A LOOK to E STOP) in the user message. The gate reads the
+  first token's log probabilities and applies the label-mass floor.
+- **Decision 2.5.** The `decision_request_systemone` filter builds a `POST
+  /v1/systemone` request with no `model`: one choice question keyed `gate`,
+  with the five labels as its criteria and the evidence bundle and proposed
+  step as State. The gateway route selects the Decision 2.5 server, which is
+  never exposed directly. The gate takes the most probable label when the
+  answer's confidence is at or above the policy's `confidence_floor`.
+
+For both paths, a non-200 status, a timeout, a body that is not JSON, or an
+answer that breaks its contract ends as STOP. A confidence below the floor
+also ends as STOP. The 0.5 floor in the sample policy configures this run; it
+is not a recommendation, so calibrate it on your golden set.
+
+The replay never sends either request. It reads recorded Decision 2.0 labels.
+The workflow tests send both requests to a fake endpoint and check their
+shape against the vendored slot contracts.
 
 ## Contracts
 

@@ -5,8 +5,16 @@ CLOSED_LOOP_PROFILE names a YAML file (default config/offline.yml). Environment 
 - CLOSED_LOOP_NODE_MODE: inline or strict
 - CLOSED_LOOP_TAPE_SET_VERSION: tape set version (else read from the profile's
   tape_set_version_file at run time, else "unknown")
-- endpoint mode only: CLOSED_LOOP_DECISION_ENDPOINT and CLOSED_LOOP_DECISION_MODEL (required),
-  CLOSED_LOOP_DECISION_REVISION (optional pinned revision, defaults to the model name).
+- endpoint mode only:
+  - CLOSED_LOOP_DECISION_ENDPOINT (required): the gateway base URL for the Decision slot.
+  - CLOSED_LOOP_DECISION_GENERATION (optional, "2.0" or "2.5", default "2.0"): the
+    Decision contract. 2.0 is chat completions with logprobs; 2.5 is the model-less
+    Decision 2.5 request behind the gateway.
+  - CLOSED_LOOP_DECISION_MODEL: the plain served name (for example otel-decision),
+    required for 2.0 only, since 2.5 requests carry no model.
+  - CLOSED_LOOP_DECISION_REVISION (optional): the pinned checkpoint revision the gate
+    records. It is never read from the model name; the gate records "unpinned" when
+    it is unset.
   The token CLOSED_LOOP_DECISION_TOKEN reaches jobs only as an environment variable.
 
 URLs reach the playbooks only from here, never from a request.
@@ -24,6 +32,7 @@ import yaml
 CLOSED_LOOP_ROOT = Path(__file__).resolve().parents[2]
 LABEL_SOURCES = ("recorded", "endpoint")
 NODE_MODES = ("inline", "strict")
+DECISION_GENERATIONS = ("2.0", "2.5")
 
 
 class ProfileError(ValueError):
@@ -48,6 +57,7 @@ class Profile:
     decision_endpoint: str = ""
     decision_model: str = ""
     decision_revision: str = ""
+    decision_generation: str = "2.0"
     extra_vars: Mapping[str, object] = field(default_factory=dict)
 
     def job_extravars(self) -> dict:
@@ -61,6 +71,7 @@ class Profile:
                 "label_source": self.label_source,
                 "decision_endpoint": self.decision_endpoint,
                 "decision_model": self.decision_model,
+                "decision_generation": self.decision_generation,
                 "decision_timeout_s": self.decision_timeout_s,
                 "tape_set_version": self.tape_set_version,
             }
@@ -121,12 +132,22 @@ def load_profile(path=None, environ: Optional[Mapping[str, str]] = None) -> Prof
 
     decision = data.get("decision") or {}
     endpoint = model = revision = ""
+    generation = "2.0"
     if label_source == "endpoint":
         endpoint = env.get("CLOSED_LOOP_DECISION_ENDPOINT", "").strip().rstrip("/")
         model = env.get("CLOSED_LOOP_DECISION_MODEL", "").strip()
         revision = env.get("CLOSED_LOOP_DECISION_REVISION", "").strip()
-        if not endpoint or not model:
-            raise ProfileError("endpoint mode needs CLOSED_LOOP_DECISION_ENDPOINT and CLOSED_LOOP_DECISION_MODEL")
+        generation = env.get("CLOSED_LOOP_DECISION_GENERATION", "").strip() or "2.0"
+        if generation not in DECISION_GENERATIONS:
+            raise ProfileError(f"CLOSED_LOOP_DECISION_GENERATION must be one of {', '.join(DECISION_GENERATIONS)}")
+        if not endpoint:
+            raise ProfileError("endpoint mode needs CLOSED_LOOP_DECISION_ENDPOINT")
+        if generation == "2.0" and not model:
+            raise ProfileError("Decision 2.0 endpoint mode needs CLOSED_LOOP_DECISION_MODEL")
+        if "@" in model:
+            raise ProfileError(
+                "CLOSED_LOOP_DECISION_MODEL is the plain served name; set the revision in CLOSED_LOOP_DECISION_REVISION"
+            )
         if not endpoint.startswith(("http://", "https://")):
             raise ProfileError("CLOSED_LOOP_DECISION_ENDPOINT must be http(s)")
 
@@ -148,5 +169,6 @@ def load_profile(path=None, environ: Optional[Mapping[str, str]] = None) -> Prof
         decision_endpoint=endpoint,
         decision_model=model,
         decision_revision=revision,
+        decision_generation=generation,
         extra_vars=dict(data.get("extra_vars") or {}),
     )

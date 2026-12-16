@@ -2,6 +2,8 @@
 
 Dated offline replay reports, newest first.
 
+Each replay listed here used recorded Decision 2.0 labels. A Decision 2.5 replay is captured when a GPU is available.
+
 Latest: [2026-12-15](2026-12-15/report.md)
 
 | Date | Report | Data |

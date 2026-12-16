@@ -25,6 +25,7 @@ DECISION_ENV = {
     "endpoint": "CLOSED_LOOP_DECISION_ENDPOINT",
     "model": "CLOSED_LOOP_DECISION_MODEL",
     "revision": "CLOSED_LOOP_DECISION_REVISION",
+    "generation": "CLOSED_LOOP_DECISION_GENERATION",
     "token": "CLOSED_LOOP_DECISION_TOKEN",
 }
 URL = {"type": "string", "pattern": "^https?://"}
@@ -126,6 +127,7 @@ def test_live_example_comments_say_logprobs_and_pinned_revision():
     text = LIVE.read_text(encoding="utf-8")
     assert "/v1/chat/completions" in text and "logprobs" in text
     assert "pinned revision" in text
+    assert "plain served name" in text
 
 
 @pytest.mark.parametrize("path", [OFFLINE, LIVE], ids=["offline", "live"])
@@ -142,11 +144,78 @@ def test_both_profiles_load_with_the_runner_loader():
     assert (off.label_source, off.agent_driver) == ("recorded", "planner")
     live = load_profile(
         LIVE,
-        environ={"CLOSED_LOOP_DECISION_ENDPOINT": "https://decision.example.invalid", "CLOSED_LOOP_DECISION_MODEL": "otel-decision@0123abcd"},
+        environ={
+            "CLOSED_LOOP_DECISION_ENDPOINT": "https://decision.example.invalid",
+            "CLOSED_LOOP_DECISION_MODEL": "otel-decision",
+            "CLOSED_LOOP_DECISION_REVISION": "0123abcd",
+        },
     )
     assert (live.label_source, live.agent_driver) == ("endpoint", "openai-compatible")
     assert live.decision_endpoint == "https://decision.example.invalid"
+    assert (live.decision_model, live.decision_revision, live.decision_generation) == ("otel-decision", "0123abcd", "2.0")
     assert dict(live.services) == dict(off.services)
+
+
+# ---------------------------------------------------------------- Decision generation and revision
+
+ENDPOINT = {"CLOSED_LOOP_DECISION_ENDPOINT": "https://decision.example.invalid"}
+
+
+def _live(**env):
+    from runner.profile import load_profile
+
+    return load_profile(LIVE, environ={**ENDPOINT, **env})
+
+
+def test_decision_2_0_needs_the_model_name():
+    from runner.profile import ProfileError
+
+    with pytest.raises(ProfileError, match="CLOSED_LOOP_DECISION_MODEL"):
+        _live()
+    with pytest.raises(ProfileError, match="CLOSED_LOOP_DECISION_MODEL"):
+        _live(CLOSED_LOOP_DECISION_GENERATION="2.0")
+    ev = _live(CLOSED_LOOP_DECISION_MODEL="otel-decision").job_extravars()
+    assert (ev["decision_generation"], ev["decision_model"]) == ("2.0", "otel-decision")
+
+
+def test_decision_2_5_needs_no_model_name():
+    prof = _live(CLOSED_LOOP_DECISION_GENERATION="2.5", CLOSED_LOOP_DECISION_REVISION="0123abcd")
+    ev = prof.job_extravars()
+    assert ev["decision_generation"] == "2.5"
+    assert ev["decision_revision"] == "0123abcd"
+    assert ev["decision_endpoint"] == "https://decision.example.invalid"
+
+
+def test_decision_2_5_still_needs_the_endpoint():
+    from runner.profile import ProfileError, load_profile
+
+    with pytest.raises(ProfileError, match="CLOSED_LOOP_DECISION_ENDPOINT"):
+        load_profile(LIVE, environ={"CLOSED_LOOP_DECISION_GENERATION": "2.5"})
+
+
+@pytest.mark.parametrize("value", ["3.0", "2", "2.5.1", "latest"])
+def test_unknown_decision_generation_is_rejected(value):
+    from runner.profile import ProfileError
+
+    with pytest.raises(ProfileError, match="CLOSED_LOOP_DECISION_GENERATION"):
+        _live(CLOSED_LOOP_DECISION_MODEL="otel-decision", CLOSED_LOOP_DECISION_GENERATION=value)
+
+
+def test_revision_is_never_read_from_the_model_name():
+    from runner.profile import ProfileError
+
+    ev = _live(CLOSED_LOOP_DECISION_MODEL="otel-decision").job_extravars()
+    assert "decision_revision" not in ev  # the gate records "unpinned"
+    with pytest.raises(ProfileError, match="CLOSED_LOOP_DECISION_REVISION"):
+        _live(CLOSED_LOOP_DECISION_MODEL="otel-decision" + "@" + "0123abcd")
+
+
+def test_offline_profile_passes_decision_2_0():
+    from runner.profile import load_profile
+
+    ev = load_profile(OFFLINE, environ={"CLOSED_LOOP_DECISION_GENERATION": "2.5"}).job_extravars()
+    assert ev["label_source"] == "recorded"
+    assert ev["decision_generation"] == "2.0"
 
 
 # ---------------------------------------------------------------- driver selection

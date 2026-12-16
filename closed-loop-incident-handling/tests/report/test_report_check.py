@@ -68,6 +68,8 @@ def test_build_writes_dated_report_and_index(repo, policy):
     assert (day / "report.md").read_text(encoding="utf-8").startswith("# ")
     index = (repo / "results" / "README.md").read_text(encoding="utf-8")
     assert "Latest: [2026-11-17](2026-11-17/report.md)" in index
+    assert data["run"]["label_source"] == "recorded"
+    assert "used recorded Decision 2.0 labels" in index
 
 
 def test_index_lists_newest_first(repo, monkeypatch):

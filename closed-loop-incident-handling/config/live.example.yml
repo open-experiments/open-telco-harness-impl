@@ -7,12 +7,18 @@
 #   chooses the tool calls through the same gateway (planner.select). Without
 #   it the deterministic planner still runs.
 # - label_source endpoint: the gate reads the Decision label from
-#   CLOSED_LOOP_DECISION_ENDPOINT through /v1/chat/completions with logprobs (the
-#   label probabilities come from the logprobs), with max_tokens 1,
-#   temperature 0, top_logprobs, enable_thinking false, and lettered options,
-#   and only for requests the skip table leaves to the Decision call. No other
-#   Decision endpoint is used. Set CLOSED_LOOP_DECISION_MODEL to a pinned revision of the Decision
-#   checkpoint, never a floating "main"; CLOSED_LOOP_DECISION_REVISION records it.
+#   CLOSED_LOOP_DECISION_ENDPOINT (the gateway, never the model server directly),
+#   only for requests the skip table leaves to the Decision call. With
+#   CLOSED_LOOP_DECISION_GENERATION unset or 2.0 it asks /v1/chat/completions with
+#   logprobs (the label probabilities come from the logprobs), with max_tokens 1,
+#   temperature 0, top_logprobs, enable_thinking false, and lettered options.
+#   With 2.5 it sends the model-less Decision 2.5 request instead and applies
+#   the policy's confidence floor (see the README).
+#   CLOSED_LOOP_DECISION_MODEL is the plain served name (otel-decision), never a
+#   name with a revision suffix; it is needed for 2.0 only.
+#   CLOSED_LOOP_DECISION_REVISION is the pinned revision of the Decision
+#   checkpoint, never a floating "main"; the gate records it as model_revision,
+#   or "unpinned" when it is unset.
 #
 # Tokens are environment variables only, never values in this file. The
 # service URLs stay the local defaults here so the diff to offline.yml is the
@@ -30,8 +36,9 @@ endpoint_env:                 # names of the environment variables, not values
     token: CLOSED_LOOP_AGENT_TOKEN
   decision:
     endpoint: CLOSED_LOOP_DECISION_ENDPOINT
-    model: CLOSED_LOOP_DECISION_MODEL      # pinned revision of the Decision checkpoint
-    revision: CLOSED_LOOP_DECISION_REVISION
+    model: CLOSED_LOOP_DECISION_MODEL      # plain served name, Decision 2.0 only
+    revision: CLOSED_LOOP_DECISION_REVISION   # pinned revision of the Decision checkpoint
+    generation: CLOSED_LOOP_DECISION_GENERATION   # 2.0 (default) or 2.5
     token: CLOSED_LOOP_DECISION_TOKEN
 
 paths:                        # relative to closed-loop-incident-handling/
@@ -44,7 +51,7 @@ paths:                        # relative to closed-loop-incident-handling/
 
 decision:
   timeout_s: 10
-  api_path: /v1/chat/completions   # the path the gate role calls (endpoint mode only)
+  api_path: /v1/chat/completions   # the path the gate role calls for Decision 2.0 (endpoint mode only)
   logprobs: true
 
 services:

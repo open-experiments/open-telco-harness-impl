@@ -408,6 +408,21 @@ def write_report(report: dict, out_dir: Path) -> None:
     (out_dir / "report.md").write_text(render_markdown(report), encoding="utf-8")
 
 
+# Every published replay reads recorded labels, which are Decision 2.0
+# chat-completions readouts; the index says so while that holds.
+INDEX_GENERATION_NOTE = (
+    "Each replay listed here used recorded Decision 2.0 labels. "
+    "A Decision 2.5 replay is captured when a GPU is available."
+)
+
+
+def _label_source(report_json: Path) -> str | None:
+    try:
+        return json.loads(report_json.read_text(encoding="utf-8"))["run"]["label_source"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def write_index(results_dir: Path) -> None:
     dates = sorted(
         (p.name for p in results_dir.iterdir()
@@ -415,6 +430,9 @@ def write_index(results_dir: Path) -> None:
         reverse=True,
     )
     lines = ["# Results", "", "Dated offline replay reports, newest first.", ""]
+    sources = {_label_source(results_dir / d / "report.json") for d in dates}
+    if dates and sources == {"recorded"}:
+        lines += [INDEX_GENERATION_NOTE, ""]
     if dates:
         lines += [f"Latest: [{dates[0]}]({dates[0]}/report.md)", ""]
     lines += _table(["Date", "Report", "Data"],

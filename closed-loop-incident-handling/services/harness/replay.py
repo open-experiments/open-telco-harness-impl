@@ -114,7 +114,8 @@ def run_info(profile: dict, stack) -> dict:
     if label_source == "recorded":
         revision = f"recorded-labels@{version}"
     else:
-        revision = os.environ.get("CLOSED_LOOP_DECISION_REVISION", "").strip() or os.environ.get("CLOSED_LOOP_DECISION_MODEL", "").strip() or "unknown"
+        # The revision has its own variable, never parsed from the model name.
+        revision = os.environ.get("CLOSED_LOOP_DECISION_REVISION", "").strip() or "unpinned"
     core = None
     if not getattr(stack, "local", True):
         # Compose: the jobs run in the runner's image, so ask the runner.
