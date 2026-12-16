@@ -1,19 +1,32 @@
 """The vendored OTel slot contracts, checked against this project.
 
 vendor/slot-contracts/ holds byte copies of the docs repository's slot
-contract spec and its schema (see PROVENANCE.txt). These tests consume the
-decision@2.0 contract: every recorded Decision response in the closed-loop
-tapes must follow its response rules and readout checks, and the gate's
-request builder and its HTTP call must follow its request rules, prompt
-template, method and path.
+contract spec and its schema (see PROVENANCE.txt). These tests consume two
+Decision contracts:
 
-The Safety contract is carried but not checked, because this project has no
-Safety call yet. These tests check recorded response bodies and the request
-builder, not a running model server.
+- decision@2.0: every recorded Decision response in the closed-loop tapes
+  must follow its response rules and readout checks, and the gate's request
+  builder and its HTTP call must follow its request rules, prompt template,
+  method and path. The published replay runs on this generation.
+- decision@2.5: a model-less /v1/systemone request must follow its request
+  rules and question shape, and an answer must follow its response rules and
+  the systemone readout checks. tests/policy/test_systemone.py runs its
+  contract-shaped answers through the same checks.
+
+The other contracts are carried but not checked, because this project makes
+no other slot call yet. These tests check recorded and built bodies, not a
+running model server.
 
 The rules below mirror the docs repository's linter,
 tools/bplint/checks/slot_contracts.py at commit
-daececb35562c8f367b29aef454d1aff815cf4c1. Keep the two in step:
+bb20ad9e722505f03be09f5c79ea947faefaefe9. Keep the two in step:
+
+- one served name per slot: a model alias may cover several generations of
+  one slot, never two slots; the checkpoint revision never rides in the
+  name, so no request carries "@" in "model";
+- a contract with no model alias (decision@2.5 on /v1/systemone) takes a
+  request with no "model": the gateway path selects it, so "model" is an
+  ordinary field there and, with no rule naming it, an unknown field;
 
 - a path crosses every array element with "[]"; a required path that
   crosses an empty array is missing;
@@ -23,15 +36,23 @@ daececb35562c8f367b29aef454d1aff815cf4c1. Keep the two in step:
   or tool, and with content or tool calls;
 - fixed values compare by type (0 is not false), and a `<...>` placeholder
   never satisfies a fixed rule, at the leaf or at any parent;
-- a request's "model" is not a field rule: it must be a string equal to the
-  contract's model_alias (any other type is a failure, not a crash), and it
-  is exempt from the unknown-field check;
-- a Decision answer letter (the first logprobs token, or message.content
-  when there are no logprobs) must be one of the request's option letters
-  after surrounding spaces are stripped; each top_logprobs token is read as
-  token.strip().upper(), so " F" and "f" count as the letter F; a letter is
-  exactly one uppercase ASCII letter. The option letters come from the
-  request's lettered user lines, as in the docs linter.
+- a minimum rule needs the field present and a number at or above the
+  rule's value (safety@1.x max_tokens at least 64);
+- a request's "model" is not a field rule: when the contract has a model
+  alias, it must be a string equal to it (any other type is a failure, not a
+  crash), and it is exempt from the unknown-field check;
+- a Decision 2.0 token counts as an option letter only if, once whitespace
+  is stripped, it is exactly one uppercase ASCII letter: " A" counts as A,
+  "a" and "The" count as no letter. The answer (the first logprobs token, or
+  message.content when there are no logprobs) and every top_logprobs letter
+  must be one of the request's option letters, which come from the
+  request's lettered user lines. The readout sums exp(logprob) of tokens
+  that strip to the same letter and counts a missing letter as 0;
+- a /v1/systemone request asks exactly one choice question, keyed as the
+  readout names it ("gate"), with the readout labels as its criteria; its
+  answer has probability keys equal to the criteria, each between 0 and 1,
+  summing to 1 within 0.011, a choice that is a most probable option, and a
+  confidence equal to (N x pmax - 1) / (N - 1) within 1e-3.
 
 Differences from the docs linter, and why:
 
@@ -41,8 +62,10 @@ Differences from the docs linter, and why:
   it never passes a template line or the option check.
 - Non-letter answers. The docs linter fails any answer that is not an
   option. Here only an answer letter must be an option: a recorded answer
-  such as "The" is real model output, kept in the tapes on purpose to
-  exercise the gate's label-mass floor, which turns it into STOP.
+  such as "The" (or "a") is real model output, kept in the tapes on purpose
+  to exercise the gate's label-mass floor, which turns it into STOP.
+- Placeholders in systemone bodies. The docs linter skips `<...>` stand-ins
+  for questions, criteria and probabilities; here they are ordinary values.
 - Fence tags and parse errors are not checked: the tapes are YAML files read
   by a YAML parser, not Markdown fences in a page.
 - Step lead-ins are not checked, because there is no prose. The endpoint
@@ -59,6 +82,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -251,11 +275,30 @@ def _unknown(node, named: list, prefix: str, out: list) -> None:
             _unknown(item, named, prefix + "[]", out)
 
 
+def _number(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _minimum_problems(body, segs, path: str, floor) -> list:
+    """The field must be present and a number at or above `floor`."""
+    if _missing(body, segs):
+        return [f"missing {path}; it must be at least {floor}"]
+    out = []
+    for value in _values(body, segs):
+        if not _number(value):
+            out.append(f"{path} must be a number of at least {floor}, not {json.dumps(value)}")
+        elif value < floor:
+            out.append(f"{path} must be at least {floor}, not {json.dumps(value)}")
+    return out
+
+
 def field_problems(body, rules: list, model_alias: str | None = None) -> list:
     """Problems with `body` against a list of field rules.
 
     With `model_alias` set (a request), "model" must be a string equal to it
-    and is exempt from the unknown-field check.
+    and is exempt from the unknown-field check. Without it (a response, or a
+    request to a contract with no model alias), "model" is an ordinary field
+    that a rule must name, so a decision@2.5 request carrying one fails.
     """
     if not isinstance(body, dict):
         return ["not a JSON object"]
@@ -279,6 +322,8 @@ def field_problems(body, rules: list, model_alias: str | None = None) -> list:
             out.append(f"forbidden field {path}")
         elif rule == "fixed":
             out += _fixed_problems(body, segs, path, r["value"])
+        elif rule == "minimum":
+            out += _minimum_problems(body, segs, path, r["value"])
     rest = {k: v for k, v in body.items() if not (model_alias is not None and k == "model")}
     _unknown(rest, [r["path"] for r in rules], "", out)
     return out
@@ -362,6 +407,32 @@ def _is_letter(token) -> bool:
     return isinstance(token, str) and len(token) == 1 and "A" <= token <= "Z"
 
 
+def _letter(token) -> str | None:
+    """The option letter a token stands for, once whitespace is stripped.
+
+    " A" counts as A; "a" and "The" count as no letter.
+    """
+    stripped = token.strip() if isinstance(token, str) else None
+    return stripped if _is_letter(stripped) else None
+
+
+def option_probs(top_logprobs, options) -> tuple:
+    """The Decision 2.0 readout: (renormalised probability per option letter, summed option-letter mass).
+
+    exp(logprob) of every top_logprobs token that is an option letter; tokens
+    that strip to the same letter add up; a missing letter counts 0.
+    """
+    mass = {o: 0.0 for o in options}
+    for top in top_logprobs if isinstance(top_logprobs, list) else []:
+        if not isinstance(top, dict):
+            continue
+        letter, logprob = _letter(top.get("token")), top.get("logprob")
+        if letter in mass and _number(logprob):
+            mass[letter] += math.exp(logprob)
+    total = sum(mass.values())
+    return {o: (m / total if total else 0.0) for o, m in mass.items()}, total
+
+
 def option_letters(request) -> set | None:
     """Option letters from the request's lettered user lines, or None when unknown."""
     messages = request.get("messages") if isinstance(request, dict) else None
@@ -390,19 +461,140 @@ def readout_problems(request, body) -> list:
             continue
         listed = ", ".join(sorted(options))
         answer = entries[0].get("token") if entries else content
-        # A letter answer must be an option as sent (" C" passes, "c" and " F" fail).
-        # A non-letter answer such as "The" is real model output that the
+        # A letter answer must be an option (" C" passes, " F" fails). A
+        # non-letter answer such as "The" or "c" is real model output that the
         # gate's label-mass floor handles, so it is not a contract failure.
-        stripped = answer.strip() if isinstance(answer, str) else None
-        if stripped is not None and _is_letter(stripped.upper()) and stripped not in options:
+        letter = _letter(answer)
+        if letter is not None and letter not in options:
             out.append(f"the answer {answer!r} is not one of the options ({listed})")
         for entry in entries:
             for top in _items(entry, "top_logprobs"):
                 token = top.get("token")
-                # Tokenizers often emit " C" or "c"; read them as the letter C.
-                letter = token.strip().upper() if isinstance(token, str) else token
-                if _is_letter(letter) and letter not in options:
+                letter = _letter(token)
+                if letter is not None and letter not in options:
                     out.append(f"top_logprobs letter {token!r} is not one of the options ({listed})")
+    return out
+
+
+# ---- systemone (decision@2.5) -----------------------------------------------
+
+
+def systemone_request_problems(request, readout: dict) -> list:
+    """Shape of a /v1/systemone request: one choice question, keyed and labelled as the readout says."""
+    qs = request.get("questions") if isinstance(request, dict) else None
+    if not isinstance(qs, dict):
+        return ["questions must be an object"]
+    out = []
+    key, labels = readout.get("question"), list(readout.get("labels") or [])
+    if len(qs) != 1:
+        out.append(f"questions must hold exactly one question, keyed {key!r}; found {len(qs)}")
+    elif key and key not in qs:
+        out.append(f"the question must be keyed {key!r}, not {next(iter(qs))!r}")
+    for qid, q in qs.items():
+        if not isinstance(q, dict):
+            out.append(f"questions.{qid} must be an object with type, instructions and criteria")
+            continue
+        if q.get("type") != "choice":
+            out.append(f"questions.{qid}.type must be \"choice\", not {json.dumps(q.get('type'))}")
+        if _empty(q.get("instructions")):
+            out.append(f"questions.{qid} needs instructions")
+        criteria = q.get("criteria")
+        if not isinstance(criteria, dict) or len(criteria) < 2:
+            out.append(f"questions.{qid}.criteria must be an object with two or more options")
+        elif qid == key and labels and set(criteria) != set(labels):
+            out.append(f"questions.{qid}.criteria keys must be {', '.join(labels)}; found {', '.join(map(str, criteria))}")
+    return out
+
+
+def systemone_confidence(probs: list) -> float:
+    """strands-decider's confidence: (N * pmax - 1) / (N - 1), clamped to 0..1; 1.0 for N <= 1."""
+    n = len(probs)
+    if n <= 1:
+        return 1.0
+    return min(1.0, max(0.0, (n * max(probs) - 1) / (n - 1)))
+
+
+def _systemone_answer(qid: str, answer: dict, options, want_type) -> list:
+    out = []
+    where = f"answers.{qid}"
+    if want_type is not None and answer.get("type") != want_type:
+        out.append(f"{where}.type {json.dumps(answer.get('type'))} must equal the question's type {json.dumps(want_type)}")
+    probs = answer.get("probabilities")
+    if not isinstance(probs, dict) or not all(_number(v) for v in probs.values()):
+        return out + [f"{where}.probabilities must be an object of numbers"]
+    if options is not None and set(probs) != set(options):
+        out.append(f"{where}.probabilities keys must be the options {', '.join(options)}; found {', '.join(probs)}")
+    if any(not 0 <= v <= 1 for v in probs.values()):
+        out.append(f"{where}.probabilities must each be between 0 and 1")
+    elif probs and abs(sum(probs.values()) - 1) > 0.011:
+        out.append(f"{where}.probabilities sum to {sum(probs.values()):.3f}, not 1")
+    choice = answer.get("choice")
+    if isinstance(choice, str) and probs:
+        top = max(probs.values())
+        if probs.get(choice) != top:
+            best = next(k for k, v in probs.items() if v == top)
+            out.append(f"{where}.choice {choice!r} is not the most probable option; {best!r} is")
+    conf = answer.get("confidence")
+    if _number(conf) and probs:
+        want = round(systemone_confidence(list(probs.values())), 4)
+        if abs(conf - want) > 1e-3:
+            out.append(f"{where}.confidence {conf} must be {want}, from (N x pmax - 1) / (N - 1) over the probabilities")
+    return out
+
+
+def systemone_problems(request, response, readout: dict) -> list:
+    """Answers of a /v1/systemone response against the request's questions and the readout labels."""
+    answers = response.get("answers") if isinstance(response, dict) else None
+    if not isinstance(answers, dict):
+        return ["answers must be an object"]
+    key, labels = readout.get("question"), list(readout.get("labels") or []) or None
+    qs = request.get("questions") if isinstance(request, dict) else None
+    qs = qs if isinstance(qs, dict) else None
+    out = []
+    if qs is not None:
+        out += [f"answers.{qid} is missing; every question needs an answer" for qid in qs if qid not in answers]
+        out += [f"answers.{qid} answers no question in the request" for qid in answers if qid not in qs]
+    for qid, answer in answers.items():
+        if qs is not None and qid not in qs:
+            continue
+        if not isinstance(answer, dict):
+            out.append(f"answers.{qid} must be an object")
+            continue
+        q = qs.get(qid) if qs is not None else None
+        criteria = q.get("criteria") if isinstance(q, dict) else None
+        options = list(criteria) if isinstance(criteria, dict) else (labels if qid == key else None)
+        want_type = q.get("type") if isinstance(q, dict) and isinstance(q.get("type"), str) else None
+        out += _systemone_answer(qid, answer, options, want_type)
+    return out
+
+
+def decision_2_5_problems(request, response=None) -> list:
+    """Every decision@2.5 check on a request, and on its response when given.
+
+    tests/policy/test_systemone.py imports this to hold its fixtures to the
+    vendored contract.
+    """
+    c = _contract("decision@2.5")
+    out = field_problems(request, c["request"], c["model_alias"])
+    out += systemone_request_problems(request, c["readout"])
+    if response is not None:
+        out += field_problems(response, c["response"])
+        out += systemone_problems(request, response, c["readout"])
+    return out
+
+
+# ---- aliases ----------------------------------------------------------------
+
+
+def in_use_by_alias(spec: dict) -> dict:
+    """Model alias -> slot of the in-use contracts; an alias naming two slots raises."""
+    out = {}
+    for c in spec["contracts"]:
+        alias = c.get("model_alias")
+        if c.get("status") != "in-use" or not alias:
+            continue
+        if out.setdefault(alias, c["slot"]) != c["slot"]:
+            raise ValueError(f"model alias {alias!r} names two slots: {out[alias]} and {c['slot']}")
     return out
 
 
@@ -620,14 +812,20 @@ def test_bad_letters_fail_readout():
     assert readout_problems(sent, body)
 
 
-@pytest.mark.parametrize("token", [" F", "f", "F ", " f"], ids=["space-upper", "lower", "trailing-space", "space-lower"])
-def test_spaced_or_lowercase_off_option_letter_fails(token):
+@pytest.mark.parametrize("token", [" F", "F ", "\nF"], ids=["space-upper", "trailing-space", "newline"])
+def test_spaced_off_option_letter_fails(token):
     request, body = _first()
     _top(body).append({"token": token, "logprob": -9.0})
     assert readout_problems(_sent(request), body)
 
 
-@pytest.mark.parametrize("token", [" C", "c", "Ab", "É"], ids=["space-option", "lower-option", "two-letters", "non-ascii"])
+# A token is a letter only if it strips to exactly one uppercase letter, so a
+# lowercase "f" is no letter at all, not an off-option F.
+@pytest.mark.parametrize(
+    "token",
+    [" C", "c", "f", " f", "a", "The", "Ab", "É"],
+    ids=["space-option", "lower-option", "lower-off-option", "space-lower", "lower-a", "word", "two-letters", "non-ascii"],
+)
 def test_option_or_non_letter_token_passes(token):
     request, body = _first()
     _top(body).append({"token": token, "logprob": -9.0})
@@ -648,8 +846,9 @@ def test_answer_outside_options_fails():
     assert readout_problems(sent, body)
     body["choices"][0]["message"]["content"] = " C"
     assert readout_problems(sent, body) == []
+    # "c" is no letter, so it is left to the label-mass floor like "The".
     body["choices"][0]["message"]["content"] = "c"
-    assert readout_problems(sent, body)
+    assert readout_problems(sent, body) == []
 
 
 def test_non_letter_answer_is_left_to_the_label_mass_floor():
@@ -701,3 +900,227 @@ def test_bad_gate_endpoint_fails(field, value):
 def test_gate_without_decision_call_fails():
     tasks = [t for t in _gate_tasks() if "decision_request" not in str(t.get("ansible.builtin.uri", {}))]
     assert endpoint_problems(tasks, _contract("decision@2.0"))
+
+
+# ---- Decision 2.0 letter rule and readout ------------------------------------
+
+
+@pytest.mark.parametrize(
+    "token, want",
+    [(" A", "A"), ("A", "A"), ("A\n", "A"), ("a", None), (" a", None), ("The", None), ("AB", None), ("", None), (None, None)],
+    ids=["space-upper", "upper", "newline", "lower", "space-lower", "word", "two-letters", "empty", "not-a-string"],
+)
+def test_letter_rule(token, want):
+    assert _letter(token) == want
+
+
+def test_option_probs_counts_spaced_letters_only():
+    probs, mass = option_probs(
+        [{"token": " A", "logprob": -0.1}, {"token": "a", "logprob": -0.2}, {"token": "The", "logprob": -0.3}],
+        "ABCDE",
+    )
+    assert mass == pytest.approx(math.exp(-0.1))
+    assert probs["A"] == pytest.approx(1.0)
+    assert probs["E"] == 0.0
+
+
+def test_option_probs_sums_duplicate_letters():
+    probs, mass = option_probs(
+        [{"token": "A", "logprob": -1.0}, {"token": " A", "logprob": -2.0}, {"token": "B", "logprob": -1.5}],
+        "ABCDE",
+    )
+    a = math.exp(-1.0) + math.exp(-2.0)
+    assert mass == pytest.approx(a + math.exp(-1.5))
+    assert probs["A"] == pytest.approx(a / mass)
+
+
+def test_no_recorded_readout_has_duplicate_letters():
+    """The published replay's labels do not depend on how duplicates combine."""
+    seen = 0
+    for name, _request, body in _recorded():
+        letters = [_letter(t.get("token")) for t in _top(body)]
+        letters = [x for x in letters if x is not None]
+        assert len(letters) == len(set(letters)), name
+        seen += 1
+    assert seen == RECORDED_DECISIONS
+
+
+def test_gate_readout_matches_the_contract_readout():
+    letter_map = dict(zip("ABCDE", gate.LABELS))
+    for name, _request, body in _recorded():
+        probs, mass = option_probs(_top(body), "ABCDE")
+        got = gate.label_readout(body, letter_map)
+        assert got["mass"] == pytest.approx(mass), name
+        for letter, label in letter_map.items():
+            want = probs[letter] * mass
+            assert got["raw"][label] == pytest.approx(want), (name, label)
+
+
+# ---- one served name per slot ------------------------------------------------
+
+
+def test_each_alias_names_one_slot():
+    aliases = in_use_by_alias(_spec())
+    assert aliases["otel-decision"] == "decision"
+    assert aliases["otel-llm"] == "llm-large"
+    for alias in aliases:
+        assert "@" not in alias, alias
+
+
+def test_an_alias_naming_two_slots_fails():
+    spec = copy.deepcopy(_spec())
+    llm = next(c for c in spec["contracts"] if c["id"] == "llm-large@2.5")
+    llm["model_alias"] = "otel-decision"
+    with pytest.raises(ValueError, match="names two slots"):
+        in_use_by_alias(spec)
+
+
+def test_requests_carry_no_revision_in_the_model_name():
+    c = _contract("decision@2.0")
+    question = _question()
+    for name, request, _body in _recorded():
+        sent = gate.decision_request(request, question, c["model_alias"])
+        assert sent["model"] == "otel-decision", name
+    # No model name written in tests/schema carries a revision suffix.
+    pinned = re.compile(r"otel-[a-z-]+" + "@")
+    for path in sorted(Path(__file__).parent.glob("*.py")):
+        assert not pinned.search(path.read_text(encoding="utf-8")), path.name
+
+
+# ---- minimum rule -------------------------------------------------------------
+
+
+def _safety_request(**extra):
+    return {"model": "otel-safety", "temperature": 0, "prompt": "Context: x\nQuestion: y", "max_tokens": 64, **extra}
+
+
+@pytest.mark.parametrize("value", [64, 128, 64.0], ids=["floor", "above", "float"])
+def test_minimum_rule_passes(value):
+    c = _contract("safety@1.x")
+    assert field_problems(_safety_request(max_tokens=value), c["request"], c["model_alias"]) == []
+
+
+@pytest.mark.parametrize("value", [32, 63, "64", True, None], ids=["low", "just-below", "string", "bool", "null"])
+def test_minimum_rule_fails(value):
+    c = _contract("safety@1.x")
+    assert field_problems(_safety_request(max_tokens=value), c["request"], c["model_alias"])
+
+
+def test_minimum_rule_needs_the_field():
+    c = _contract("safety@1.x")
+    body = _safety_request()
+    del body["max_tokens"]
+    assert field_problems(body, c["request"], c["model_alias"]) == ["missing max_tokens; it must be at least 64"]
+
+
+# ---- decision@2.5 ---------------------------------------------------------------
+
+
+def systemone_request() -> dict:
+    return {
+        "state": {"evidence_bundle": {"observed": ["eth1 on r2 shows rising CRC errors"]}, "proposed_step": {"summary": "Restart eth1"}},
+        "questions": {
+            "gate": {
+                "type": "choice",
+                "instructions": "Which gate label fits the proposed step, given the evidence?",
+                "criteria": {label: None for label in gate.LABELS},
+            }
+        },
+    }
+
+
+def systemone_response(probs=None, choice=None, confidence=None) -> dict:
+    probs = probs or {"LOOK": 0.05, "NOTIFY": 0.05, "REVIEW": 0.1, "ACT": 0.75, "STOP": 0.05}
+    choice = choice or max(probs, key=probs.get)
+    if confidence is None:
+        confidence = round(systemone_confidence(list(probs.values())), 4)
+    return {
+        "model": "OTel-2.5-Decison-26B-A4B",
+        "answers": {"gate": {"type": "choice", "choice": choice, "probabilities": probs, "confidence": confidence}},
+        "usage": {"input_tokens": 812, "output_tokens": 1},
+        "latency_ms": 41,
+    }
+
+
+def test_decision_2_5_has_no_alias_and_its_own_path():
+    c = _contract("decision@2.5")
+    assert c["status"] == "in-use"
+    assert c["model_alias"] is None
+    assert (c["method"], c["path"]) == ("POST", "/v1/systemone")
+    assert c["readout"]["kind"] == "systemone-probabilities"
+    assert c["readout"]["question"] == "gate"
+    assert tuple(c["readout"]["labels"]) == gate.LABELS
+
+
+def test_model_less_systemone_request_passes():
+    assert decision_2_5_problems(systemone_request()) == []
+
+
+@pytest.mark.parametrize("model", ["otel-decision", "OTel-2.5-Decison-26B-A4B"], ids=["alias", "checkpoint"])
+def test_systemone_request_with_model_fails(model):
+    problems = decision_2_5_problems({**systemone_request(), "model": model})
+    assert problems == ["unknown field model"], problems
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda r: r.pop("questions"),
+        lambda r: r.update(messages=[{"role": "user", "content": "x"}]),
+        lambda r: r.update(temperature=0),
+        lambda r: r.update(top_logprobs=5),
+        lambda r: r["questions"].update(extra={"type": "choice", "instructions": "x", "criteria": {"A": None, "B": None}}),
+        lambda r: r["questions"].update(other=r["questions"].pop("gate")),
+        lambda r: r["questions"]["gate"].update(type="text"),
+        lambda r: r["questions"]["gate"].update(instructions=""),
+        lambda r: r["questions"]["gate"]["criteria"].pop("STOP"),
+    ],
+    ids=["no-questions", "messages", "temperature", "top-logprobs", "two-questions", "wrong-key", "wrong-type", "no-instructions", "missing-label"],
+)
+def test_bad_systemone_request_fails(mutate):
+    request = systemone_request()
+    mutate(request)
+    assert decision_2_5_problems(request)
+
+
+def test_systemone_answer_passes():
+    assert decision_2_5_problems(systemone_request(), systemone_response()) == []
+
+
+def test_systemone_tie_takes_any_most_probable_choice():
+    probs = {"LOOK": 0.4, "NOTIFY": 0.0, "REVIEW": 0.0, "ACT": 0.4, "STOP": 0.2}
+    assert decision_2_5_problems(systemone_request(), systemone_response(probs, choice="LOOK")) == []
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda b: b.pop("answers"),
+        lambda b: b.pop("usage"),
+        lambda b: b.update(extra=1),
+        lambda b: b["answers"].pop("gate"),
+        lambda b: b["answers"].update(other=b["answers"]["gate"]),
+        lambda b: b["answers"]["gate"].update(type="text"),
+        lambda b: b["answers"]["gate"]["probabilities"].pop("STOP"),
+        lambda b: b["answers"]["gate"]["probabilities"].update(STOP=0.5),
+        lambda b: b["answers"]["gate"]["probabilities"].update(STOP=-0.05, LOOK=0.15),
+        lambda b: b["answers"]["gate"]["probabilities"].update(STOP="0.05"),
+        lambda b: b["answers"]["gate"].update(choice="LOOK"),
+        lambda b: b["answers"]["gate"].update(confidence=0.9),
+    ],
+    ids=[
+        "no-answers", "no-usage", "unknown-field", "no-gate-answer", "extra-answer", "wrong-type",
+        "missing-key", "sum-off", "out-of-range", "string-probability", "choice-not-argmax", "confidence-mismatch",
+    ],
+)
+def test_bad_systemone_answer_fails(mutate):
+    body = systemone_response()
+    mutate(body)
+    assert decision_2_5_problems(systemone_request(), body)
+
+
+def test_systemone_confidence_formula():
+    assert systemone_confidence([0.75, 0.05, 0.05, 0.1, 0.05]) == pytest.approx(0.6875)
+    assert systemone_confidence([0.2] * 5) == 0.0
+    assert systemone_confidence([1.0, 0, 0, 0, 0]) == 1.0
+    assert systemone_confidence([1.0]) == 1.0

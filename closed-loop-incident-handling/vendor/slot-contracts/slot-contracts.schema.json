@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://open-telco-harness.invalid/schemas/slot-contracts.schema.json",
   "title": "Slot contracts",
-  "description": "The request, prompt template, and readout contract of each OTel slot, keyed by slot and generation. Every Model call payload on the catalog pages is checked against the in-use contracts. Candidate contracts are data only. The schema is self-contained, so a copy validates on its own.",
+  "description": "The request, prompt template, and readout contract of each OTel slot, keyed by slot and generation. Every Model call payload on the catalog pages is checked against the in-use contracts. Candidate contracts are data only. Resolved facts sit in notes; items the sources leave open sit in open. The schema is self-contained, so a copy validates on its own.",
   "type": "object",
   "additionalProperties": false,
   "required": ["contracts"],
@@ -62,6 +62,16 @@
           "minItems": 1,
           "items": { "$ref": "#/$defs/unconfirmed" }
         },
+        "open": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/open" }
+        },
+        "notes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/note" }
+        },
         "sources": {
           "type": "array",
           "minItems": 1,
@@ -75,17 +85,15 @@
           "else": { "not": { "required": ["unconfirmed"] } }
         },
         {
-          "if": { "properties": { "status": { "const": "in-use" } }, "required": ["status"] },
+          "if": {
+            "properties": { "status": { "const": "in-use" }, "path": { "not": { "const": "/v1/systemone" } } },
+            "required": ["status", "path"]
+          },
           "then": { "properties": { "model_alias": { "type": "string" } } }
         },
         {
           "if": { "properties": { "model_alias": { "type": "null" } }, "required": ["model_alias"] },
-          "then": {
-            "properties": {
-              "status": { "const": "candidate" },
-              "path": { "const": "/v1/systemone" }
-            }
-          }
+          "then": { "properties": { "path": { "const": "/v1/systemone" } } }
         }
       ]
     },
@@ -110,12 +118,23 @@
       "required": ["path", "rule"],
       "properties": {
         "path": { "type": "string", "pattern": "^[a-z_]+(\\[\\])?(\\.[a-z_]+(\\[\\])?)*$" },
-        "rule": { "type": "string", "enum": ["fixed", "required", "optional", "forbidden"] },
+        "rule": { "type": "string", "enum": ["fixed", "minimum", "required", "optional", "forbidden"] },
         "value": { "type": ["string", "number", "boolean", "null"] }
       },
-      "if": { "properties": { "rule": { "const": "fixed" } }, "required": ["rule"] },
-      "then": { "required": ["value"] },
-      "else": { "not": { "required": ["value"] } }
+      "allOf": [
+        {
+          "if": { "properties": { "rule": { "const": "fixed" } }, "required": ["rule"] },
+          "then": { "required": ["value"] }
+        },
+        {
+          "if": { "properties": { "rule": { "const": "minimum" } }, "required": ["rule"] },
+          "then": { "required": ["value"], "properties": { "value": { "type": "number" } } }
+        },
+        {
+          "if": { "properties": { "rule": { "enum": ["required", "optional", "forbidden"] } }, "required": ["rule"] },
+          "then": { "not": { "required": ["value"] } }
+        }
+      ]
     },
     "template": {
       "type": "object",
@@ -175,8 +194,12 @@
         },
         "labels": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "floor": { "type": "string", "enum": ["label-mass", "confidence", "none"] },
-        "abstain_phrases": { "type": "array", "items": { "type": "string", "minLength": 1 } }
-      }
+        "abstain_phrases": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "question": { "type": "string", "pattern": "^[a-z_]+$" }
+      },
+      "if": { "properties": { "kind": { "const": "systemone-probabilities" } }, "required": ["kind"] },
+      "then": { "required": ["question"] },
+      "else": { "not": { "required": ["question"] } }
     },
     "runtime": {
       "type": "object",
@@ -193,6 +216,24 @@
       }
     },
     "unconfirmed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["about", "note"],
+      "properties": {
+        "about": { "type": "string", "pattern": "^[a-z-]+$" },
+        "note": { "type": "string", "minLength": 1 }
+      }
+    },
+    "open": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["about", "note"],
+      "properties": {
+        "about": { "type": "string", "pattern": "^[a-z-]+$" },
+        "note": { "type": "string", "minLength": 1 }
+      }
+    },
+    "note": {
       "type": "object",
       "additionalProperties": false,
       "required": ["about", "note"],

@@ -9,9 +9,12 @@
 #
 # Field rules: paths use "." for object keys and "[]" for every array
 # element. A rule covers its subtree. "fixed" carries the one allowed value;
+# "minimum" carries the smallest allowed number (the field must be present);
 # "required", "optional" and "forbidden" carry none. The served model name is
 # never a request rule: it lives in model_alias, and a request's "model" must
-# equal it.
+# equal it. One alias names one slot across its generations; the page's
+# slot_generations picks the contract. decision@2.5 has no alias: its request
+# carries no "model", and pages match it by endpoint and generation.
 
 contracts:
   - id: llm-large@2.0
@@ -175,7 +178,7 @@ contracts:
     request:
       - {path: temperature, rule: fixed, value: 0}
       - {path: prompt, rule: required}
-      - {path: max_tokens, rule: required}
+      - {path: max_tokens, rule: minimum, value: 64}
       - {path: messages, rule: forbidden}
     template:
       location: caller
@@ -339,16 +342,18 @@ contracts:
       - https://huggingface.co/farbodtavakkoli/OTel-Reranker-0.6B
       - https://huggingface.co/farbodtavakkoli/OTel-Reranker-4B
 
-  # Candidates: read from the model cards, used by no page. Each lists what
-  # the cards leave open in "unconfirmed".
+  # Generation 2.5: the large LLM, Decision, Embedding and Reranker. Each pins
+  # the renamed Hugging Face repo at the revision the cards were read at.
+  # "notes" holds facts read from the cards and upstream source; "open" holds
+  # what those sources leave open.
 
   - id: llm-large@2.5
     slot: llm-large
     generation: "2.5"
-    status: candidate
+    status: in-use
     checkpoints:
-      - id: OTel-2.5-LLM-GRPO-Checkpoint
-        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-GRPO-Checkpoint
+      - id: OTel-2.5-LLM-30B
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B
         revision: e9618317331e8b3ec620cc0a1a3e4c5f43993e35
       - id: OTel-2.5-LLM-SFT-Checkpoint
         model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint
@@ -372,6 +377,7 @@ contracts:
     response:
       - {path: "choices[].message", rule: required}
       - {path: "choices[].message.reasoning", rule: optional}
+      - {path: "choices[].message.tool_calls", rule: optional}
       - {path: "choices[].index", rule: required}
       - {path: "choices[].finish_reason", rule: required}
       - {path: id, rule: optional}
@@ -387,30 +393,43 @@ contracts:
     runtime:
       engine: vllm
       min_version: "0.28"
-    unconfirmed:
+    notes:
+      - about: checkpoints
+        note: "OTel-2.5-LLM-30B is the GRPO checkpoint and the default; OTel-2.5-LLM-SFT-Checkpoint is the SFT checkpoint it was trained from."
+      - about: parsers
+        note: "Serve with --enable-auto-tool-choice --tool-call-parser muse_glimmer --reasoning-parser muse_glimmer. The reply carries the reasoning in message.reasoning, apart from message.content."
+      - about: reasoning
+        note: "A small max_tokens with a high reasoning_strength can spend the whole budget on reasoning and return empty content."
       - about: sampling
-        note: "The OTel card sets temperature 0.2; the base model recipe sets temperature 1.0, top_p 0.95 and top_k 64, and says not to run it greedy."
-      - about: runtime
-        note: "Whether the next Red Hat AI Inference fast release serves this architecture."
+        note: "Use temperature 0.2, as the OTel card sets it. The base model recipe sets temperature 1.0, top_p 0.95 and top_k 64, and says not to run it greedy."
+      - about: evaluation
+        note: "The SFT card's only published result: \"GSM8K accuracy is 4.8 points below the base model.\" The cards publish no other evaluation results."
+    open:
+      - about: tool-choice
+        note: "With the `muse_glimmer` parser, `tool_choice` `\"required\"` or a named tool is not enforced; it decodes the same as `\"auto\"`."
+      - about: sampling
+        note: "Which of the two sampling settings works better on operator tasks has not been measured."
     sources:
-      - https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-GRPO-Checkpoint
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B
       - https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint
+      - https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/tool_parsers/muse_glimmer_tool_parser.py
 
   - id: decision@2.5
     slot: decision
     generation: "2.5"
-    status: candidate
+    status: in-use
     checkpoints:
-      - id: OTel-2.5-Decison-Checkpoint
-        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-Checkpoint
+      - id: OTel-2.5-Decison-26B-A4B
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B
         revision: fd49a220d1c69aa995dac1b749d944b9ec1005a7
-    # The request body carries no "model" field, so there is no alias to check.
+    # The request carries no "model" field: the gateway path selects the
+    # server, and pages match the contract by endpoint and declared generation.
     model_alias: null
     method: POST
     path: /v1/systemone
     request:
-      - {path: state, rule: required}
       - {path: questions, rule: required}
+      - {path: state, rule: optional}
       - {path: images, rule: optional}
       - {path: messages, rule: forbidden}
       - {path: top_logprobs, rule: forbidden}
@@ -421,39 +440,47 @@ contracts:
       parts: []
       variables: []
     response:
+      - {path: model, rule: required}
       - {path: answers, rule: required}
-      - {path: model, rule: optional}
-      - {path: usage, rule: optional}
+      - {path: usage, rule: required}
       - {path: latency_ms, rule: optional}
     readout:
       kind: systemone-probabilities
+      # The one question a gate request asks, keyed literally "gate".
+      question: gate
       labels: [LOOK, NOTIFY, REVIEW, ACT, STOP]
       floor: confidence
       abstain_phrases: []
     runtime:
       engine: strands-decider
-      min_version: null
-    unconfirmed:
-      - about: weights
-        note: "Whether the main weights are a merged model or the base model plus the adapter."
+      min_version: "0.4"
+    notes:
+      - about: serving
+        note: "Serve with strands-decider serve <repo> --revision <sha> --model-name otel-decision. It binds to 127.0.0.1 and has no authentication of its own, so the gateway in front of it adds authentication and a request-count limit."
+      - about: memory
+        note: "About 52 GB in bf16 on one GPU, so the regional 96 GB and core setups hold it and the 48 GB setups cannot. The Decision 2.5 card says it can't be split across GPUs; the strands-decider v0.4.0 docs say `--device-map auto` serves the 26B-A4B on four 48 GB L40S GPUs (16 to 21 GB on each); this project has tested neither. The same docs say `--device-map` is only supported for v1 model checkpoints, and the Decision 2.5 repository's assets name it a v2 checkpoint (strands-decider-v2-26B-A4B), so the four-GPU split likely does not apply."
       - about: readout
-        note: "Which of the two decision readout files the runtime loads."
+        note: "Each answer gives probabilities over the request's options, in request order, rounded to 4 places; choice is the most probable option, and ties go to the first in request order. confidence = (N x pmax - 1) / (N - 1), clamped to 0..1, for N options."
+      - about: errors
+        note: "A request that fails validation or is refused returns 422; a server with no free slot within its queue timeout returns 503."
+    open:
+      - about: weights
+        note: "Which readout the runtime loads: the repo holds merged weights and an adapter information file."
       - about: temperature
         note: "Whether the readout temperature was fitted again after fine-tuning or kept from the base model."
-      - about: runtime
-        note: "No upstream vLLM support for this layout; the card serves it with strands-decider only."
-      - about: authentication
-        note: "The strands-decider built-in server has no authentication; something in front of it must add it."
+      - about: config
+        note: "The contents of `decision_config.json`, which is gated."
     sources:
-      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-Checkpoint
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Decison-26B-A4B
+      - https://github.com/strands-labs/strands-decider/tree/v0.4.0
 
   - id: embedding@2.5
     slot: embedding
     generation: "2.5"
-    status: candidate
+    status: in-use
     checkpoints:
-      - id: OTel-2.5-Embedding-Checkpoint
-        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-Checkpoint
+      - id: OTel-2.5-Embedding-740M
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M
         revision: 072b21facb34404ba5b379b5283fcec4d6b26c66
     model_alias: otel-embedding
     method: POST
@@ -461,6 +488,7 @@ contracts:
     request:
       - {path: input, rule: required}
       - {path: encoding_format, rule: fixed, value: float}
+      - {path: dimensions, rule: forbidden}
     template:
       location: caller
       target: input
@@ -490,23 +518,33 @@ contracts:
     runtime:
       engine: vllm
       min_version: "0.32"
-    unconfirmed:
-      - about: dimensions
-        note: "Whether vLLM accepts the dimensions parameter to shorten the 768-value vector for this architecture."
+    notes:
       - about: prompts
-        note: "Whether vLLM applies the sentence-transformers query and document prompts, or the caller must add them."
+        note: "The caller adds the query and document prefixes. vLLM's /v1/embeddings adds none, so they are not doubled."
+      - about: vector
+        note: "Each vector has 768 values. Serve in bf16 on a GPU, not fp16."
+      - about: dimensions
+        note: "vLLM rejects the dimensions parameter unless the model config declares Matryoshka dimensions, so requests leave it out."
+      - about: reindex
+        note: "Vectors from this model are not comparable with 1.x vectors; every index built with 1.x embeddings is rebuilt."
+    open:
       - about: parity
         note: "Whether vLLM and sentence-transformers return the same vectors for the same text."
+      - about: cpu
+        note: "Whether vLLM serves this model on CPU; until that is tested, treat it as GPU only."
+      - about: prompts
+        note: "The OTel copy of `config_sentence_transformers.json`, which is gated; the prefixes follow the card."
     sources:
-      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-Checkpoint
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Embedding-740M
+      - https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/entrypoints/pooling/embed/io_processor.py
 
   - id: reranker@2.5
     slot: reranker
     generation: "2.5"
-    status: candidate
+    status: in-use
     checkpoints:
-      - id: OTel-2.5-Reranker-Checkpoint
-        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-Checkpoint
+      - id: OTel-2.5-Reranker-1B
+        model_card: https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B
         revision: 160a0f251c521b203d629e3f05f3f682cdc1c196
     model_alias: otel-reranker
     method: POST
@@ -532,10 +570,22 @@ contracts:
       labels: []
       floor: none
       abstain_phrases: []
-    unconfirmed:
-      - about: scores
-        note: "Whether vLLM returns raw logits or sigmoid values between 0 and 1 for this model."
+    runtime:
+      engine: vllm
+      min_version: null
+    notes:
       - about: serving
-        note: "Whether the score template and remote model code serve end to end on the current vLLM image."
+        note: "Serve with --trust-remote-code and --chat-template set to vLLM's nemotron-rerank.jinja score template, at a pinned revision."
+      - about: scores
+        note: "relevance_score is sigmoid(logit), between 0 and 1, by vLLM's default for a one-label head; the ranking order is the same as with raw logits."
+    open:
+      - about: scores
+        note: "The OTel `config.json` is gated; if it sets `problem_type` to `regression`, scores are raw model outputs outside the 0 to 1 range."
+      - about: remote-code
+        note: "The repo's remote model code at the pinned revision has not been reviewed yet."
+      - about: serving
+        note: "Whether the score template and remote model code serve end to end."
     sources:
-      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-Checkpoint
+      - https://huggingface.co/farbodtavakkoli/OTel-2.5-Reranker-1B
+      - https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/model_executor/layers/pooler/activations.py
+      - https://github.com/vllm-project/vllm/blob/v0.35.0/examples/pooling/score/template/nemotron-rerank.jinja
