@@ -65,3 +65,10 @@ parameters:
     value: 0.40
     owner_role: SME
     status: pending operator SME sign-off
+  # Decision 2.5 only: a /v1/systemone answer whose confidence is below this
+  # floor is STOP; the label-mass floor applies to Decision 2.0 only.
+  # Configures this run; not a recommendation; calibrate on your golden set.
+  confidence_floor:
+    value: 0.5
+    owner_role: risk owner
+    status: pending operator SME sign-off

@@ -72,10 +72,17 @@
     },
     "parameters": {
       "type": "object",
+      "description": "Named threshold parameters. label_mass_floor applies to Decision 2.0 readouts; confidence_floor applies to Decision 2.5 /v1/systemone readouts, where an answer below it is STOP. Values configure a run, are not recommendations, and are calibrated by the operator on a golden set.",
       "required": [
         "label_mass_floor", "min_act_probability", "review_band_low",
         "probability_sum_tolerance", "false_act_budget", "min_no_write_share"
       ],
+      "properties": {
+        "confidence_floor": {
+          "$ref": "#/$defs/parameter",
+          "description": "Decision 2.5 confidence floor (0..1). Optional here because a Decision 2.0 run does not read it; the gate fails closed to STOP on a Decision 2.5 readout when it is missing."
+        }
+      },
       "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
       "additionalProperties": { "$ref": "#/$defs/parameter" }
     }

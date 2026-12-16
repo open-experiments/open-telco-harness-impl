@@ -64,6 +64,8 @@ Differences from the docs linter, and why:
   option. Here only an answer letter must be an option: a recorded answer
   such as "The" (or "a") is real model output, kept in the tapes on purpose
   to exercise the gate's label-mass floor, which turns it into STOP.
+- A NaN probability. The docs linter reads page JSON; here a NaN or
+  infinite probability is reported as out of range instead of raising.
 - Placeholders in systemone bodies. The docs linter skips `<...>` stand-ins
   for questions, criteria and probabilities; here they are ordinary values.
 - Fence tags and parse errors are not checked: the tapes are YAML files read
@@ -532,7 +534,8 @@ def _systemone_answer(qid: str, answer: dict, options, want_type) -> list:
     if isinstance(choice, str) and probs:
         top = max(probs.values())
         if probs.get(choice) != top:
-            best = next(k for k, v in probs.items() if v == top)
+            # A NaN maximum equals nothing, so there may be no best option to name.
+            best = next((k for k, v in probs.items() if v == top), None)
             out.append(f"{where}.choice {choice!r} is not the most probable option; {best!r} is")
     conf = answer.get("confidence")
     if _number(conf) and probs:

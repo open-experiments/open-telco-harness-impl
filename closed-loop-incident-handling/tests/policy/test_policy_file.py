@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import copy
+
+import pytest
+
 from .conftest import CLOSED_LOOP_ROOT, POLICY_FILE, schema_validator
 
 RUN_VALUES = {
@@ -11,6 +15,7 @@ RUN_VALUES = {
     "probability_sum_tolerance": (0.001, "platform team"),
     "false_act_budget": (0, "risk owner"),
     "min_no_write_share": (0.40, "SME"),
+    "confidence_floor": (0.5, "risk owner"),
 }
 
 
@@ -34,7 +39,33 @@ def test_run_values_and_owners(policy):
 def test_header_says_not_recommendations():
     text = POLICY_FILE.read_text(encoding="utf-8")
     assert "These values configure this run; they are not recommendations." in text
-    assert text.count("pending operator SME sign-off") >= 6
+    assert text.count("pending operator SME sign-off") >= 7
+
+
+def test_confidence_floor_is_marked_as_not_a_recommendation():
+    text = POLICY_FILE.read_text(encoding="utf-8")
+    block = text[text.index("  confidence_floor:") - 200 : text.index("  confidence_floor:")]
+    assert "not a recommendation" in block
+    assert "golden set" in block
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("value", 1.5), ("value", -0.1), ("value", "0.5"), ("status", "approved"), ("owner_role", "Jane Doe")],
+    ids=["above-one", "negative", "string", "approved", "named-person"],
+)
+def test_schema_validates_the_confidence_floor(policy, field, value):
+    v = schema_validator(CLOSED_LOOP_ROOT / "schemas" / "policy.schema.json")
+    broken = copy.deepcopy(policy)
+    broken["parameters"]["confidence_floor"][field] = value
+    assert list(v.iter_errors(broken))
+
+
+def test_a_decision_2_0_policy_without_the_confidence_floor_still_validates(policy):
+    v = schema_validator(CLOSED_LOOP_ROOT / "schemas" / "policy.schema.json")
+    older = copy.deepcopy(policy)
+    del older["parameters"]["confidence_floor"]
+    assert list(v.iter_errors(older)) == []
 
 
 def test_ceilings_and_approvers(policy):

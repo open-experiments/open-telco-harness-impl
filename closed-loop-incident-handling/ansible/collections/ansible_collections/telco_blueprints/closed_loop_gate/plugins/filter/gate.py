@@ -3,20 +3,25 @@
 """Gate decision filters.
 
 The agent recommends; the gate decides. These filters turn a Decision-slot
-chat-completions response into a gate outcome:
+response into a gate outcome. Decision 2.0 answers on chat completions;
+Decision 2.5 answers on ``/v1/systemone``:
 
-1. ``label_readout`` reads ``exp(logprob)`` per label from the first token's
-   ``top_logprobs``. The same code path runs for recorded labels and for a
-   live endpoint, because both arrive in the chat-completions shape.
+1. ``label_readout`` (Decision 2.0) reads ``exp(logprob)`` per label from the
+   first token's ``top_logprobs``. The same code path runs for recorded
+   labels and for a live endpoint, because both arrive in the
+   chat-completions shape. ``systemone_readout`` (Decision 2.5) reads the
+   gate question's probabilities and confidence from a ``/v1/systemone``
+   answer, raising on anything that breaks the slot contract.
 2. ``effective_ceiling`` takes the lower of the class ceiling and the stage
    ceiling. ``write_high`` never goes above REVIEW.
 3. ``skip_rule`` applies the decision gate skip table: ``read``, ``notify``,
    and ``write_high`` requests, ``write_low`` requests under a LOOK or NOTIFY
    ceiling, and an unknown class or register entry are decided by rule, with
    no Decision call. ``skipped_decision`` gives that rule's outcome.
-4. ``decide`` fails closed to STOP on low label mass or a bad sum, treats
-   STOP as absorbing, takes the lower of the label and the ceiling, then
-   applies the REVIEW band. No outcome is ever above the label or ceiling.
+4. ``decide`` fails closed to STOP on low label mass (Decision 2.0) or low
+   confidence (Decision 2.5) or a bad sum, treats STOP as absorbing, takes
+   the lower of the label and the ceiling, then applies the REVIEW band. No
+   outcome is ever above the label or ceiling.
 5. ``build_gate_decision`` shapes the result as a ``gate_decision`` message,
    with ``decision_call: ran`` and the model fields, or ``decision_call:
    skipped`` and the skip rule.
@@ -49,6 +54,11 @@ SYSTEM_PROMPT = (
 OPTIONS = "Options:\nA. LOOK\nB. NOTIFY\nC. REVIEW\nD. ACT\nE. STOP\nAnswer with the letter only."
 
 MASS_REASON = "Label mass below the Label-mass floor"
+CONFIDENCE_REASON = "Confidence below the confidence floor"
+# The question key of the gate's /v1/systemone request (the slot contract's readout question).
+SYSTEMONE_QUESTION = "gate"
+# Allowed gap between a reported confidence and (N * pmax - 1) / (N - 1).
+CONFIDENCE_TOLERANCE = 1e-3
 
 
 def _param(policy, name):
@@ -71,10 +81,12 @@ def lower_label(a, b):
 def label_readout(chat_response, letter_map):
     """Raw label probabilities and their mass from a chat-completions body.
 
-    Reads ``choices[0].logprobs.content[0].top_logprobs``. Tokens are
-    stripped; a label missing from the list counts as 0; duplicate tokens for
-    one label keep the max. Raises AnsibleFilterError on malformed input,
-    which the playbook maps to a fail-closed STOP.
+    Reads ``choices[0].logprobs.content[0].top_logprobs``. A token counts
+    for a label only if, stripped of whitespace, it is a letter in the
+    letter map (" A" counts as A; "a" and "The" do not). Tokens that strip to
+    the same letter add up, as in the slot contract's readout; a label
+    missing from the list counts as 0. Raises AnsibleFilterError on
+    malformed input, which the playbook maps to a fail-closed STOP.
     """
     if not isinstance(letter_map, dict) or not letter_map:
         raise AnsibleFilterError("letter map is missing")
@@ -106,8 +118,66 @@ def label_readout(chat_response, letter_map):
             raise AnsibleFilterError("top_logprobs entry has a positive logprob")
         label = letter_map.get(token.strip())
         if label is not None:
-            raw[label] = max(raw[label], math.exp(logprob))
+            raw[label] += math.exp(logprob)
     return {"raw": raw, "mass": sum(raw.values())}
+
+
+def _probability(value):
+    """True for a finite number in 0..1; a bool is not a number here."""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and 0.0 <= value <= 1.0
+    )
+
+
+def systemone_confidence(probs):
+    """strands-decider's confidence: (N * pmax - 1) / (N - 1), clamped to 0..1; 1.0 for N <= 1."""
+    n = len(probs)
+    if n <= 1:
+        return 1.0
+    return min(1.0, max(0.0, (n * max(probs) - 1) / (n - 1)))
+
+
+def systemone_readout(body, policy):
+    """Gate probabilities and confidence from a Decision 2.5 ``/v1/systemone`` body.
+
+    Returns ``{"raw": probabilities, "mass": their sum, "confidence": c}``.
+    Raises AnsibleFilterError, which the playbook maps to a fail-closed STOP,
+    unless the body answers exactly the gate question with type ``choice``,
+    probabilities keyed by the five gate labels, each a finite number in 0..1
+    (a bool is rejected), summing to 1 within the policy's
+    ``probability_sum_tolerance``, a ``choice`` that is a most probable
+    label, and a confidence equal to (N * pmax - 1) / (N - 1) within 1e-3.
+    """
+    tolerance = _param(policy, "probability_sum_tolerance")
+    if not isinstance(body, dict):
+        raise AnsibleFilterError("systemone response is not an object")
+    answers = body.get("answers")
+    if not isinstance(answers, dict) or set(answers) != {SYSTEMONE_QUESTION}:
+        raise AnsibleFilterError("systemone response must answer exactly the gate question")
+    answer = answers[SYSTEMONE_QUESTION]
+    if not isinstance(answer, dict) or answer.get("type") != "choice":
+        raise AnsibleFilterError("systemone gate answer is not a choice answer")
+    probs = answer.get("probabilities")
+    if not isinstance(probs, dict) or set(probs) != set(LABELS):
+        raise AnsibleFilterError("systemone probabilities must be keyed by the gate labels")
+    if not all(_probability(probs[label]) for label in LABELS):
+        raise AnsibleFilterError("systemone probabilities must be finite numbers between 0 and 1")
+    raw = {label: float(probs[label]) for label in LABELS}
+    mass = sum(raw.values())
+    if abs(mass - 1.0) > tolerance:
+        raise AnsibleFilterError("systemone probabilities fail the sum tolerance")
+    choice = answer.get("choice")
+    if choice not in raw or raw[choice] != max(raw.values()):
+        raise AnsibleFilterError("systemone choice is not a most probable label")
+    confidence = answer.get("confidence")
+    if not _probability(confidence):
+        raise AnsibleFilterError("systemone confidence is not a number between 0 and 1")
+    if abs(confidence - systemone_confidence(list(raw.values()))) > CONFIDENCE_TOLERANCE:
+        raise AnsibleFilterError("systemone confidence does not match its probabilities")
+    return {"raw": raw, "mass": mass, "confidence": float(confidence)}
 
 
 def effective_ceiling(risk_class, use_case, stage_register, policy):
@@ -203,8 +273,23 @@ def _stop(probs, mass, model_label, reasons):
     }
 
 
-def decide(readout, ceiling, policy):
-    """Gate outcome from a label readout, the effective ceiling, and the policy."""
+def decide(readout, ceiling, policy, generation="2.0"):
+    """Gate outcome from a label readout, the effective ceiling, and the policy.
+
+    ``generation`` names the Decision generation that produced the readout:
+    "2.0" (``label_readout``: label-mass floor, then renormalise) or "2.5"
+    (``systemone_readout``: confidence floor; the label-mass floor does not
+    apply). Both then share the same steps: STOP-first argmax, STOP
+    absorbing, the lower of the label and the ceiling, and the REVIEW band.
+    """
+    if generation == "2.0":
+        return _decide_2_0(readout, ceiling, policy)
+    if generation == "2.5":
+        return _decide_2_5(readout, ceiling, policy)
+    raise AnsibleFilterError(f"unknown Decision generation {generation!r}")
+
+
+def _decide_2_0(readout, ceiling, policy):
     try:
         raw = {label: float(readout["raw"].get(label, 0.0)) for label in LABELS}
         mass = float(readout["mass"])
@@ -230,7 +315,51 @@ def decide(readout, ceiling, policy):
     if abs(sum(probs.values()) - 1.0) > tolerance or mass > 1.0 + tolerance:
         return _stop(probs, mass, _argmax(probs), ["Label probabilities fail the sum tolerance"])
 
-    # 3. Model label.
+    return _decide_label(probs, mass, ceiling, policy, min_act, band_low)
+
+
+def _decide_2_5(readout, ceiling, policy):
+    try:
+        raw = readout["raw"]
+        confidence = readout["confidence"]
+        if not isinstance(raw, dict) or set(raw) != set(LABELS):
+            raise TypeError("labels")
+        if any(isinstance(raw[label], bool) for label in LABELS) or isinstance(confidence, bool):
+            raise TypeError("bool")
+        probs = {label: float(raw[label]) for label in LABELS}
+        confidence = float(confidence)
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise AnsibleFilterError("readout is malformed") from exc
+    if not all(math.isfinite(p) and 0.0 <= p <= 1.0 for p in probs.values()):
+        raise AnsibleFilterError("readout is malformed")
+
+    conf_floor = _param(policy, "confidence_floor")
+    min_act = _param(policy, "min_act_probability")
+    band_low = _param(policy, "review_band_low")
+    tolerance = _param(policy, "probability_sum_tolerance")
+    mass = sum(probs.values())
+
+    # 1. Confidence floor (fail closed).
+    if not math.isfinite(confidence) or confidence < conf_floor:
+        return _with_confidence(_stop(probs, mass, _argmax(probs), [CONFIDENCE_REASON]), confidence)
+
+    # 2. Check the sum; the probabilities are used as the server reports them.
+    if abs(mass - 1.0) > tolerance:
+        return _with_confidence(
+            _stop(probs, mass, _argmax(probs), ["Label probabilities fail the sum tolerance"]), confidence
+        )
+
+    return _with_confidence(_decide_label(probs, mass, ceiling, policy, min_act, band_low), confidence)
+
+
+def _with_confidence(decision, confidence):
+    decision["confidence"] = confidence if math.isfinite(confidence) else 0.0
+    return decision
+
+
+def _decide_label(probs, mass, ceiling, policy, min_act, band_low):
+    """Steps 3-7, shared by both generations."""
+    # 3. Model label (STOP-first ties, whatever label the server chose).
     model_label = _argmax(probs)
     reasons = []
 
@@ -383,6 +512,36 @@ def decision_request(request, question, model):
     }
 
 
+def decision_request_systemone(request, question):
+    """The Decision 2.5 ``/v1/systemone`` request body, per its slot contract.
+
+    One choice question keyed "gate", with the five gate labels as its
+    criteria in autonomy order and STOP last, and the evidence bundle and
+    proposed step as State. It carries no ``model``: the gateway path selects
+    the Decision 2.5 server, and its revision is pinned in serving data and
+    evidence records, never in a name.
+    """
+    if not isinstance(question, str) or not question.strip():
+        raise AnsibleFilterError("gate question is missing")
+    try:
+        state = {
+            "evidence_bundle": request["evidence_bundle"],
+            "proposed_step": request["proposed_step"],
+        }
+    except (KeyError, TypeError) as exc:
+        raise AnsibleFilterError("request has no evidence_bundle or proposed_step") from exc
+    return {
+        "state": state,
+        "questions": {
+            SYSTEMONE_QUESTION: {
+                "type": "choice",
+                "instructions": question,
+                "criteria": {label: None for label in LABELS},
+            }
+        },
+    }
+
+
 def reject_decision(reason):
     """Fail-closed result for a request the gate cannot read."""
     return {"outcome": "STOP", "reasons": [reason]}
@@ -399,6 +558,8 @@ class FilterModule:
             "build_gate_decision": build_gate_decision,
             "gate_messages": gate_messages,
             "decision_request": decision_request,
+            "decision_request_systemone": decision_request_systemone,
+            "systemone_readout": systemone_readout,
             "skip_rule": skip_rule_text,
             "skipped_decision": skipped_decision,
             "reject_decision": reject_decision,

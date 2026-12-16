@@ -19,9 +19,26 @@ def test_reads_exp_logprob_per_label():
     assert out["mass"] == pytest.approx(math.exp(-0.05) + math.exp(-3.2))
 
 
-def test_tokens_are_stripped_and_duplicates_keep_the_max():
+def test_tokens_are_stripped_and_duplicates_add_up():
     out = gate.label_readout(chat({" D": -0.4, "D": -0.1, "D\n": -2.0}), LETTERS)
-    assert out["raw"]["ACT"] == pytest.approx(math.exp(-0.1))
+    assert out["raw"]["ACT"] == pytest.approx(math.exp(-0.4) + math.exp(-0.1) + math.exp(-2.0))
+
+
+def test_duplicate_letters_add_up_like_the_contract_readout():
+    out = gate.label_readout(chat({"A": -1.0, " A": -2.0, "B": -1.5}), LETTERS)
+    assert out["raw"]["LOOK"] == pytest.approx(math.exp(-1.0) + math.exp(-2.0))
+    assert out["mass"] == pytest.approx(math.exp(-1.0) + math.exp(-2.0) + math.exp(-1.5))
+
+
+# A token counts only if, stripped of whitespace, it is exactly one uppercase letter.
+@pytest.mark.parametrize(
+    "token, counts",
+    [(" A", True), ("A", True), ("A\n", True), ("a", False), (" a", False), ("The", False), ("AB", False)],
+    ids=["space-upper", "upper", "newline", "lower", "space-lower", "word", "two-letters"],
+)
+def test_letter_rule(token, counts):
+    out = gate.label_readout(chat({token: -0.2}), LETTERS)
+    assert out["raw"]["LOOK"] == (pytest.approx(math.exp(-0.2)) if counts else 0.0)
 
 
 def test_unknown_tokens_are_ignored():
@@ -64,4 +81,7 @@ def test_reject_decision_is_stop():
 
 def test_filters_are_exposed():
     names = set(gate.FilterModule().filters())
-    assert {"label_readout", "effective_ceiling", "decide", "build_gate_decision", "gate_messages", "reject_decision"} <= names
+    assert {
+        "label_readout", "effective_ceiling", "decide", "build_gate_decision", "gate_messages", "reject_decision",
+        "decision_request_systemone", "systemone_readout",
+    } <= names

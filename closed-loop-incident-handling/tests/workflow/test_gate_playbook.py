@@ -234,9 +234,29 @@ def test_gate_no_path_env(inbox, gate_vars, sample_request, label_body, tokens, 
     assert '"gate_outcome": "ACT"' in proc.stdout
 
 
-def test_no_systemone():
-    proc = subprocess.run(["grep", "-rn", "systemone", "ansible", "services"], cwd=CLOSED_LOOP_ROOT, capture_output=True, text=True)
-    assert proc.returncode == 1, proc.stdout
+# /v1/systemone is the Decision 2.5 path only: the gate filters build and read
+# it, the gate policy sets its confidence floor, and the gate role may call
+# it. Nothing else under ansible or services (the planner, the harness, the
+# mocks) talks to the Decision server.
+SYSTEMONE_ALLOWED = (
+    "ansible/collections/ansible_collections/telco_blueprints/closed_loop_gate/plugins/filter/gate.py",
+    "ansible/policy/noc-gate-policy-1.yml",
+    "ansible/roles/gate/",
+)
+
+
+def test_systemone_only_in_the_gate():
+    proc = subprocess.run(
+        ["grep", "-rlI", "--exclude-dir=__pycache__", "systemone", "ansible", "services"],
+        cwd=CLOSED_LOOP_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode in (0, 1), proc.stderr
+    hits = [line for line in proc.stdout.splitlines() if line]
+    stray = [h for h in hits if not h.startswith(SYSTEMONE_ALLOWED)]
+    assert stray == [], stray
+    assert SYSTEMONE_ALLOWED[0] in hits
 
 
 def _project_yaml_files():
