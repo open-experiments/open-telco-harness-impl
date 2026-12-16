@@ -35,6 +35,7 @@ from starlette.routing import Route
 
 from wf_support import (
     ANSIBLE_DIR,
+    DECISION_REVISION,
     GATE_SCHEMA,
     LABEL_PROBS,
     POLICY_FILE,
@@ -114,13 +115,20 @@ def inbox(tokens):
 
 
 class FakeDecision:
-    """An OpenAI-compatible /v1/chat/completions stand-in that records requests."""
+    """A Decision server stand-in that records requests.
+
+    Serves /v1/chat/completions (Decision 2.0) and /v1/systemone (Decision
+    2.5) with the same status and body, so a test sets the body in the shape
+    of the generation it exercises. ``raw_body`` replaces the JSON body with
+    raw bytes (a body that is not JSON).
+    """
 
     def __init__(self):
         self.requests: list = []
         self.status = 200
         self.body: dict = {}
         self.delay_s = 0.0
+        self.raw_body: bytes | None = None
 
     def app(self):
         async def completions(request: Request):
@@ -134,9 +142,18 @@ class FakeDecision:
                 await asyncio.sleep(self.delay_s)
             if self.status != 200:
                 return JSONResponse({"error": {"message": "fake failure"}}, status_code=self.status)
+            if self.raw_body is not None:
+                from starlette.responses import Response
+
+                return Response(self.raw_body, media_type="text/plain")
             return JSONResponse(self.body)
 
-        return Starlette(routes=[Route("/v1/chat/completions", completions, methods=["POST"])])
+        return Starlette(
+            routes=[
+                Route("/v1/chat/completions", completions, methods=["POST"]),
+                Route("/v1/systemone", completions, methods=["POST"]),
+            ]
+        )
 
 
 @pytest.fixture
@@ -176,7 +193,8 @@ def gate_vars(inbox):
             "label_source": label_source,
             "inbox_url": inbox.url,
             "decision_endpoint": decision_endpoint,
-            "decision_model": "otel-decision@0123456789abcdef",
+            "decision_model": "otel-decision",
+            "decision_revision": DECISION_REVISION,
             "decision_timeout_s": 5,
             "tape_set_version": TAPE_SET_VERSION,
         }

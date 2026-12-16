@@ -196,12 +196,16 @@ def test_endpoint_profile_needs_env(tmp_path, monkeypatch):
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     monkeypatch.delenv("CLOSED_LOOP_DECISION_ENDPOINT", raising=False)
     monkeypatch.delenv("CLOSED_LOOP_DECISION_MODEL", raising=False)
+    monkeypatch.delenv("CLOSED_LOOP_DECISION_GENERATION", raising=False)
     with pytest.raises(ProfileError):
         load_profile(path)
     monkeypatch.setenv("CLOSED_LOOP_DECISION_ENDPOINT", "https://decision.example.invalid")
-    monkeypatch.setenv("CLOSED_LOOP_DECISION_MODEL", "otel-decision@0123456789abcdef")
+    monkeypatch.setenv("CLOSED_LOOP_DECISION_MODEL", "otel-decision")
+    monkeypatch.setenv("CLOSED_LOOP_DECISION_REVISION", "0123456789abcdef")
     prof = load_profile(path)
     ev = prof.job_extravars()
     assert ev["label_source"] == "endpoint"
     assert ev["decision_endpoint"] == "https://decision.example.invalid"
+    assert ev["decision_model"] == "otel-decision"
+    assert ev["decision_revision"] == "0123456789abcdef"
     assert "CLOSED_LOOP_DECISION_TOKEN" not in json.dumps(ev)

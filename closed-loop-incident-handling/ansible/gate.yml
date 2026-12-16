@@ -16,7 +16,9 @@
     label_source: recorded
     inbox_url: http://127.0.0.1:8720
     decision_endpoint: ""
-    decision_model: ""
+    decision_model: otel-decision
+    decision_generation: "2.0"
+    decision_revision: ""
     decision_timeout_s: 10
     tape_set_version: unknown
   roles:

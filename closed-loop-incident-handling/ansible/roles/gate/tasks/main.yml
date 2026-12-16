@@ -70,8 +70,16 @@
   when: (gate_skip_rule | length) > 0
 
 # ---------------------------------------------------------------- label source
-# Both sources yield a chat-completions body in gate_label_http.json, so every
-# task after this block is identical for recorded and live labels.
+# Recorded labels are Decision 2.0 chat-completions bodies (the published
+# replay). In endpoint mode decision_generation picks the contract: "2.0"
+# asks chat completions with logprobs, "2.5" asks /v1/systemone through the
+# gateway (no model field; the gateway route selects the server). Every
+# source leaves its HTTP result in gate_label_http, and every non-200 status,
+# missing body or unreadable body ends as STOP.
+
+- name: Pick the Decision generation that produced the label
+  ansible.builtin.set_fact:
+    gate_generation: "{{ '2.0' if label_source == 'recorded' else (decision_generation | default('2.0') | string) }}"
 
 - name: Read the recorded Decision label from the inbox
   ansible.builtin.uri:
@@ -103,11 +111,31 @@
   register: gate_label_endpoint
   no_log: true
   ignore_errors: true
-  when: label_source == 'endpoint'
+  when: label_source == 'endpoint' and gate_generation == '2.0'
+
+- name: Ask the Decision slot for the label (Decision 2.5 /v1/systemone)
+  ansible.builtin.uri:
+    url: "{{ decision_endpoint }}/v1/systemone"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ lookup('ansible.builtin.env', 'CLOSED_LOOP_DECISION_TOKEN') }}"
+    # One choice question keyed "gate" with the five labels as criteria and
+    # the evidence as State; no model field (built by decision_request_systemone).
+    body: "{{ gate_request | telco_blueprints.closed_loop_gate.decision_request_systemone(gate_question) }}"
+    return_content: true
+    status_code: 200
+    timeout: "{{ decision_timeout_s | int }}"
+  register: gate_label_systemone
+  no_log: true
+  ignore_errors: true
+  when: label_source == 'endpoint' and gate_generation == '2.5'
 
 - name: Take the response from the configured label source
   ansible.builtin.set_fact:
-    gate_label_http: "{{ gate_label_recorded if label_source == 'recorded' else gate_label_endpoint }}"
+    gate_label_http: >-
+      {{ gate_label_recorded if label_source == 'recorded' else
+         (gate_label_systemone if gate_generation == '2.5' else gate_label_endpoint) }}
   no_log: true
 
 - name: Stop when the label source failed, timed out, or returned no JSON
@@ -130,13 +158,19 @@
 
 - name: Read out the label and decide
   block:
-    - name: Read label probabilities and label mass from the first token
+    - name: Read label probabilities and label mass from the first token (Decision 2.0)
       ansible.builtin.set_fact:
         gate_readout: "{{ gate_label_http.json | telco_blueprints.closed_loop_gate.label_readout(gate_policy.letter_map) }}"
+      when: gate_generation == '2.0'
+
+    - name: Read label probabilities and confidence from the systemone answer (Decision 2.5)
+      ansible.builtin.set_fact:
+        gate_readout: "{{ gate_label_http.json | telco_blueprints.closed_loop_gate.systemone_readout(gate_policy) }}"
+      when: gate_generation == '2.5'
 
     - name: Decide the outcome
       ansible.builtin.set_fact:
-        gate_result: "{{ gate_readout | telco_blueprints.closed_loop_gate.decide(gate_ceiling, gate_policy) }}"
+        gate_result: "{{ gate_readout | telco_blueprints.closed_loop_gate.decide(gate_ceiling, gate_policy, gate_generation) }}"
   rescue:
     # end_play inside a rescue leaves a non-zero rc, so flag and stop after the block.
     - name: Flag an unreadable label response
@@ -157,10 +191,12 @@
              gate_result, gate_ceiling, gate_policy, gate_model_revision,
              gate_decided_at, 'dec-' ~ (gate_request.request_id | hash('sha1'))[:16]) }}
   vars:
+    # The revision comes from its own variable, never from the model name;
+    # an endpoint run with no revision set records "unpinned".
     gate_model_revision: >-
       {{ ('recorded-labels@' ~ tape_set_version)
          if label_source == 'recorded'
-         else (decision_revision | default(decision_model)) }}
+         else ((decision_revision | default('', true) | string | trim) or 'unpinned') }}
     gate_decided_at: "{{ gate_fixed_time | default(now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')) }}"
 
 - name: Check the gate decision against the schema (a failure here is a bug)

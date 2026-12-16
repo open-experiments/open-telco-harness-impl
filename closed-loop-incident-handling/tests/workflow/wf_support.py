@@ -22,6 +22,8 @@ FIXTURE_PROJECT = Path(__file__).resolve().parent / "fixtures" / "project"
 POLICY_FILE = "policy/noc-gate-policy-1.yml"
 STAGE_REGISTER_FILE = ANSIBLE_DIR / "policy" / "stage-register.yml"
 TAPE_SET_VERSION = "tapes-test-0001"
+# Pinned Decision checkpoint revision for endpoint-mode runs (its own variable, never in the model name).
+DECISION_REVISION = "0123456789abcdef"
 
 # Check nodes of the workflow graph, in chain order (test_graph checks the file
 # matches; test_check_parity runs every one against every outcome).
@@ -82,6 +84,35 @@ def chat_from_probs(probs: dict) -> dict:
                 "finish_reason": "length",
             }
         ],
+    }
+
+
+GATE_LABELS = ("LOOK", "NOTIFY", "REVIEW", "ACT", "STOP")
+
+
+def systemone_from_probs(probs: dict, confidence: float | None = None) -> dict:
+    """A Decision 2.5 /v1/systemone answer to the gate question, in the contract's shape.
+
+    Labels missing from ``probs`` get the rest of the mass shared equally, so
+    the probabilities sum to 1. The server's choice is the first most probable
+    label in request order; the confidence is (N x pmax - 1) / (N - 1).
+    """
+    full = dict(probs)
+    missing = [label for label in GATE_LABELS if label not in full]
+    rest = max(0.0, 1.0 - sum(full.values()))
+    for label in missing:
+        full[label] = rest / len(missing)
+    full = {label: round(full[label], 6) for label in GATE_LABELS}
+    top = max(full.values())
+    choice = next(label for label in GATE_LABELS if full[label] == top)
+    if confidence is None:
+        n = len(GATE_LABELS)
+        confidence = round((n * top - 1) / (n - 1), 6)
+    return {
+        "model": "OTel-2.5-Decision",
+        "answers": {"gate": {"type": "choice", "choice": choice, "probabilities": full, "confidence": confidence}},
+        "usage": {"input_tokens": 812, "output_tokens": 1},
+        "latency_ms": 41,
     }
 
 

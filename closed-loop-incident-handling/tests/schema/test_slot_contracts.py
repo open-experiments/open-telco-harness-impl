@@ -71,8 +71,10 @@ Differences from the docs linter, and why:
 - Fence tags and parse errors are not checked: the tapes are YAML files read
   by a YAML parser, not Markdown fences in a page.
 - Step lead-ins are not checked, because there is no prose. The endpoint
-  they guard in the docs is checked directly instead: the gate role's HTTP
-  task must use the contract's method and path.
+  they guard in the docs is checked directly instead: the gate role has one
+  HTTP task per Decision generation, guarded by that generation, and each
+  must use its contract's method and path, the bearer token from the
+  environment, and no_log.
 - Safety abstain phrases are not checked, because this project makes no
   Safety call.
 - A placed slot with no request is not checked: the gate is this project's
@@ -98,6 +100,8 @@ CONTRACTS = CLOSED_LOOP_ROOT / "vendor" / "slot-contracts"
 COLLECTIONS = CLOSED_LOOP_ROOT / "ansible" / "collections"
 GATE_DEFAULTS = CLOSED_LOOP_ROOT / "ansible" / "roles" / "gate" / "defaults" / "main.yml"
 GATE_TASKS = CLOSED_LOOP_ROOT / "ansible" / "roles" / "gate" / "tasks" / "main.yml"
+GATE_SCHEMA = CLOSED_LOOP_ROOT / "vendor" / "decision-gate.schema.json"
+GATE_POLICY = CLOSED_LOOP_ROOT / "ansible" / "policy" / "noc-gate-policy-1.yml"
 TAPES = sorted((CLOSED_LOOP_ROOT / "tapes" / "generated").glob("*.yaml")) + sorted(
     (CLOSED_LOOP_ROOT / "tapes" / "seeds").glob("*.yaml")
 )
@@ -604,25 +608,54 @@ def in_use_by_alias(spec: dict) -> dict:
 # ---- endpoint ---------------------------------------------------------------
 
 
-def endpoint_problems(tasks: list, contract: dict) -> list:
-    """The gate's HTTP task that sends decision_request must use the contract's method and path."""
-    calls = [
-        t["ansible.builtin.uri"]
+# The filter that builds each Decision contract's request body, and the
+# generation that guards its HTTP task.
+BODY_BUILDERS = {
+    "decision@2.0": re.compile(r"closed_loop_gate\.decision_request\("),
+    "decision@2.5": re.compile(r"closed_loop_gate\.decision_request_systemone\("),
+}
+DECISION_TOKEN_HEADER = "Bearer {{ lookup('ansible.builtin.env', 'CLOSED_LOOP_DECISION_TOKEN') }}"
+
+
+def _decision_calls(tasks: list, contract: dict) -> list:
+    builder = BODY_BUILDERS[contract["id"]]
+    return [
+        t
         for t in tasks
         if isinstance(t, dict)
         and isinstance(t.get("ansible.builtin.uri"), dict)
-        and "decision_request" in str(t["ansible.builtin.uri"].get("body", ""))
+        and builder.search(str(t["ansible.builtin.uri"].get("body", "")))
     ]
-    if not calls:
-        return ["no HTTP task sends the decision_request body"]
+
+
+def endpoint_problems(tasks: list, contract: dict) -> list:
+    """The gate's HTTP task for this Decision contract must follow it.
+
+    Exactly one ``uri`` task builds the contract's body with its filter. It
+    must use the contract's method and path, send the bearer token from the
+    environment, set ``no_log: true``, and run only in endpoint mode for the
+    contract's generation.
+    """
+    calls = _decision_calls(tasks, contract)
+    if len(calls) != 1:
+        return [f"{len(calls)} HTTP tasks send the {contract['id']} body; want exactly one"]
+    task = calls[0]
+    call = task["ansible.builtin.uri"]
     out = []
-    for call in calls:
-        if str(call.get("method", "GET")).upper() != contract["method"]:
-            out.append(f"method {call.get('method')!r} must be {contract['method']!r}")
-        url = str(call.get("url", ""))
-        path = url.split("}}", 1)[1] if "}}" in url else url
-        if path != contract["path"]:
-            out.append(f"path {path!r} must be {contract['path']!r}")
+    if str(call.get("method", "GET")).upper() != contract["method"]:
+        out.append(f"method {call.get('method')!r} must be {contract['method']!r}")
+    url = str(call.get("url", ""))
+    path = url.split("}}", 1)[1] if "}}" in url else url
+    if path != contract["path"]:
+        out.append(f"path {path!r} must be {contract['path']!r}")
+    headers = call.get("headers") if isinstance(call.get("headers"), dict) else {}
+    if headers.get("Authorization") != DECISION_TOKEN_HEADER:
+        out.append("Authorization must be the bearer token from CLOSED_LOOP_DECISION_TOKEN")
+    if task.get("no_log") is not True:
+        out.append("the task must set no_log: true")
+    when = str(task.get("when", ""))
+    if "label_source == 'endpoint'" not in when or f"gate_generation == '{contract['generation']}'" not in when:
+        out.append(f"the task must run only in endpoint mode for generation {contract['generation']}")
     return out
 
 
@@ -680,6 +713,20 @@ def test_gate_request_follows_decision_2_0():
 
 def test_gate_endpoint_follows_decision_2_0():
     assert endpoint_problems(_gate_tasks(), _contract("decision@2.0")) == []
+
+
+def test_gate_endpoint_follows_decision_2_5():
+    assert endpoint_problems(_gate_tasks(), _contract("decision@2.5")) == []
+
+
+def test_gate_request_follows_decision_2_5():
+    question = _question()
+    seen = 0
+    for name, request, _body in _recorded():
+        sent = gate.decision_request_systemone(request, question)
+        assert decision_2_5_problems(sent) == [], name
+        seen += 1
+    assert seen == RECORDED_DECISIONS
 
 
 def test_gate_constants_match_spec():
@@ -884,25 +931,96 @@ def test_bad_request_fails():
     assert template_problems(swapped, c["template"]["parts"][1]["lines"], c["template"]["variables"])
 
 
+CONTRACT_IDS = ["decision@2.0", "decision@2.5"]
+
+
+def _break_url(task):
+    task["ansible.builtin.uri"]["url"] = "{{ decision_endpoint }}/v1/completions"
+
+
+def _trailing_slash(task):
+    task["ansible.builtin.uri"]["url"] += "/"
+
+
+def _get(task):
+    task["ansible.builtin.uri"]["method"] = "GET"
+
+
+def _no_header(task):
+    task["ansible.builtin.uri"]["headers"] = {}
+
+
+def _header_from_request(task):
+    task["ansible.builtin.uri"]["headers"]["Authorization"] = "Bearer {{ action_request.token }}"
+
+
+def _no_log_off(task):
+    task.pop("no_log")
+
+
+def _wrong_generation(task):
+    task["when"] = task["when"].replace("'2.0'", "'2.x'").replace("'2.5'", "'2.x'")
+
+
+def _unguarded(task):
+    task.pop("when")
+
+
+@pytest.mark.parametrize("cid", CONTRACT_IDS)
 @pytest.mark.parametrize(
-    "field, value",
-    [
-        ("url", "{{ decision_endpoint }}/v1/completions"),
-        ("url", "{{ decision_endpoint }}/v1/chat/completions/"),
-        ("method", "GET"),
-    ],
-    ids=["other-path", "trailing-slash", "get"],
+    "mutate",
+    [_break_url, _trailing_slash, _get, _no_header, _header_from_request, _no_log_off, _wrong_generation, _unguarded],
+    ids=["other-path", "trailing-slash", "get", "no-header", "header-from-request", "no-log-off", "wrong-generation", "unguarded"],
 )
-def test_bad_gate_endpoint_fails(field, value):
+def test_bad_gate_endpoint_fails(mutate, cid):
     tasks = copy.deepcopy(_gate_tasks())
-    call = next(t["ansible.builtin.uri"] for t in tasks if "decision_request" in str(t.get("ansible.builtin.uri", {}).get("body", "")))
-    call[field] = value
-    assert endpoint_problems(tasks, _contract("decision@2.0"))
+    contract = _contract(cid)
+    mutate(_decision_calls(tasks, contract)[0])
+    assert endpoint_problems(tasks, contract)
 
 
-def test_gate_without_decision_call_fails():
-    tasks = [t for t in _gate_tasks() if "decision_request" not in str(t.get("ansible.builtin.uri", {}))]
+def test_each_gate_call_is_checked_against_its_own_contract():
+    """Swapping the two paths fails both contracts."""
+    tasks = copy.deepcopy(_gate_tasks())
+    old = _decision_calls(tasks, _contract("decision@2.0"))[0]["ansible.builtin.uri"]
+    new = _decision_calls(tasks, _contract("decision@2.5"))[0]["ansible.builtin.uri"]
+    old["url"], new["url"] = new["url"], old["url"]
     assert endpoint_problems(tasks, _contract("decision@2.0"))
+    assert endpoint_problems(tasks, _contract("decision@2.5"))
+
+
+@pytest.mark.parametrize("cid", CONTRACT_IDS)
+def test_gate_without_decision_call_fails(cid):
+    contract = _contract(cid)
+    calls = _decision_calls(_gate_tasks(), contract)
+    tasks = [t for t in _gate_tasks() if t not in calls]
+    assert endpoint_problems(tasks, contract)
+
+
+@pytest.mark.parametrize("cid", CONTRACT_IDS)
+def test_two_calls_for_one_contract_fail(cid):
+    contract = _contract(cid)
+    tasks = _gate_tasks()
+    tasks += copy.deepcopy(_decision_calls(tasks, contract))
+    assert endpoint_problems(tasks, contract)
+
+
+# ---- the gate decision records the revision from its own variable ------------
+
+
+@pytest.mark.parametrize("revision", ["0123456789abcdef", "unpinned"])
+def test_gate_decision_with_a_bare_revision_validates(revision):
+    _name, request, _body = next(_recorded())
+    policy = yaml.safe_load(GATE_POLICY.read_text(encoding="utf-8"))
+    probs = {"LOOK": 0.01, "NOTIFY": 0.01, "REVIEW": 0.02, "ACT": 0.95, "STOP": 0.01}
+    readout = {"raw": probs, "mass": 1.0, "confidence": systemone_confidence(list(probs.values()))}
+    result = gate.decide(readout, "ACT", policy, "2.5")
+    decision = gate.build_gate_decision(request, result, "ACT", policy, revision, "2026-12-16T10:00:00Z", "dec-0001")
+    schema = json.loads(GATE_SCHEMA.read_text(encoding="utf-8"))
+    errors = sorted(Draft202012Validator(schema).iter_errors(decision), key=str)
+    assert errors == []
+    assert decision["model_revision"] == revision
+    assert "@" not in decision["model_revision"]
 
 
 # ---- Decision 2.0 letter rule and readout ------------------------------------

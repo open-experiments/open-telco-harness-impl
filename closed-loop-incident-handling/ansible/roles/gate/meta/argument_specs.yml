@@ -41,7 +41,24 @@ argument_specs:
         default: ""
       decision_model:
         type: str
+        default: otel-decision
+        description:
+          - Plain served name of the Decision slot, sent as model in Decision
+            2.0 requests. Never carries a revision suffix.
+      decision_generation:
+        type: str
+        choices: ["2.0", "2.5"]
+        default: "2.0"
+        description:
+          - Decision contract in endpoint mode. "2.0" asks chat completions
+            with logprobs; "2.5" asks /v1/systemone through the gateway.
+            Recorded labels are always Decision 2.0.
+      decision_revision:
+        type: str
         default: ""
+        description:
+          - Pinned checkpoint revision recorded as model_revision in endpoint
+            mode; "unpinned" is recorded when it is empty.
       decision_timeout_s:
         type: int
         default: 10

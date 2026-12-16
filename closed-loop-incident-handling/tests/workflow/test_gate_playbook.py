@@ -11,7 +11,16 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
-from wf_support import ANSIBLE_DIR, CLOSED_LOOP_ROOT, GATE_SCHEMA, chat_from_probs
+from tests.schema.test_slot_contracts import decision_2_5_problems
+from wf_support import (
+    ANSIBLE_DIR,
+    CLOSED_LOOP_ROOT,
+    DECISION_REVISION,
+    GATE_SCHEMA,
+    LABEL_PROBS,
+    chat_from_probs,
+    systemone_from_probs,
+)
 
 GATE_VALIDATOR = Draft202012Validator(json.loads(GATE_SCHEMA.read_text(encoding="utf-8")))
 
@@ -156,25 +165,49 @@ def test_gate_mass_below_floor_is_stop_with_decision(inbox, gate_vars, run_playb
     assert_valid_decision(res.artifacts["gate_decision"])
 
 
-@pytest.mark.parametrize("failure", ["http_500", "timeout"])
-def test_gate_endpoint_failure(failure, fake_decision, gate_vars, run_playbook, sample_request):
-    if failure == "http_500":
-        fake_decision.status = 500
-    else:
+DECISION_ENV = {"CLOSED_LOOP_DECISION_TOKEN": "decision-test-token"}
+GENERATIONS = ["2.0", "2.5"]
+DECISION_PATHS = {"2.0": "/v1/chat/completions", "2.5": "/v1/systemone"}
+
+
+def decision_body(generation: str, label: str) -> dict:
+    """A contract-shaped Decision answer with this label at p 0.95."""
+    probs = LABEL_PROBS[label]
+    return chat_from_probs(probs) if generation == "2.0" else systemone_from_probs(probs)
+
+
+def endpoint_vars(gate_vars, request, fake, generation, **extra):
+    return gate_vars(
+        request, label_source="endpoint", decision_endpoint=fake.url, decision_generation=generation, **extra
+    )
+
+
+@pytest.mark.parametrize("generation", GENERATIONS)
+@pytest.mark.parametrize("failure", ["http_500", "http_422", "http_503", "timeout", "not_json"])
+def test_gate_endpoint_failure(failure, generation, fake_decision, gate_vars, run_playbook, sample_request):
+    """Any non-200 status, a timeout, or a body that is not JSON ends as a fail-closed STOP."""
+    fake_decision.body = decision_body(generation, "ACT")
+    if failure.startswith("http_"):
+        fake_decision.status = int(failure[5:])
+    elif failure == "timeout":
         fake_decision.delay_s = 3
-    ev = gate_vars(sample_request, label_source="endpoint", decision_endpoint=fake_decision.url, decision_timeout_s=1)
-    res = run_playbook("gate.yml", ev, envvars={"CLOSED_LOOP_DECISION_TOKEN": "decision-test-token"})
+    else:
+        fake_decision.raw_body = b"ACT"
+    ev = endpoint_vars(gate_vars, sample_request, fake_decision, generation, decision_timeout_s=1)
+    res = run_playbook("gate.yml", ev, envvars=DECISION_ENV)
     assert res.rc == 0, res.stdout
+    assert [r["path"] for r in fake_decision.requests] == [DECISION_PATHS[generation]]
     assert res.artifacts["gate_outcome"] == "STOP"
     assert res.artifacts["gate_decision"] is None
     assert res.artifacts["gate_rejection"]["reason"]
+    assert "decision-test-token" not in json.dumps(res.artifacts) + res.stdout
 
 
 def test_gate_endpoint_mode(inbox, fake_decision, gate_vars, run_playbook, sample_request, label_body):
     body = label_body("ACT")
     fake_decision.body = body
     ev = gate_vars(sample_request, label_source="endpoint", decision_endpoint=fake_decision.url)
-    res = run_playbook("gate.yml", ev, envvars={"CLOSED_LOOP_DECISION_TOKEN": "decision-test-token"})
+    res = run_playbook("gate.yml", ev, envvars=DECISION_ENV)
     assert res.rc == 0, res.stdout
     assert len(fake_decision.requests) == 1
     sent = fake_decision.requests[0]
@@ -186,11 +219,12 @@ def test_gate_endpoint_mode(inbox, fake_decision, gate_vars, run_playbook, sampl
     assert b["max_tokens"] == 1
     assert b["temperature"] == 0
     assert b["chat_template_kwargs"] == {"enable_thinking": False}
-    assert b["model"] == "otel-decision@0123456789abcdef"
+    assert b["model"] == "otel-decision"
     assert [m["role"] for m in b["messages"]] == ["system", "user"]
     assert "advisory_label" not in b["messages"][1]["content"]
     endpoint_art = res.artifacts
-    assert endpoint_art["gate_decision"]["model_revision"] == "otel-decision@0123456789abcdef"
+    assert_valid_decision(endpoint_art["gate_decision"])
+    assert endpoint_art["gate_decision"]["model_revision"] == DECISION_REVISION
     assert "decision-test-token" not in json.dumps(endpoint_art) + res.stdout
 
     # Same logprobs through the recorded source give the same outcome.
@@ -200,6 +234,93 @@ def test_gate_endpoint_mode(inbox, fake_decision, gate_vars, run_playbook, sampl
     assert rec.artifacts["gate_outcome"] == endpoint_art["gate_outcome"] == "ACT"
     for key in ("outcome", "model_label", "label_probabilities", "policy_ceiling", "required_approver"):
         assert rec.artifacts["gate_decision"][key] == endpoint_art["gate_decision"][key]
+
+
+@pytest.mark.parametrize("label", ["ACT", "REVIEW", "STOP"])
+def test_gate_endpoint_mode_systemone(label, fake_decision, gate_vars, run_playbook, sample_request):
+    """Decision 2.5: a model-less /v1/systemone request through the gateway, read with the confidence floor."""
+    body = decision_body("2.5", label)
+    fake_decision.body = body
+    res = run_playbook("gate.yml", endpoint_vars(gate_vars, sample_request, fake_decision, "2.5"), envvars=DECISION_ENV)
+    assert res.rc == 0, res.stdout
+    assert len(fake_decision.requests) == 1
+    sent = fake_decision.requests[0]
+    assert sent["path"] == "/v1/systemone"
+    assert sent["headers"]["authorization"] == "Bearer decision-test-token"
+    b = sent["body"]
+    assert "model" not in b
+    assert list(b["questions"]) == ["gate"]
+    assert list(b["questions"]["gate"]["criteria"]) == ["LOOK", "NOTIFY", "REVIEW", "ACT", "STOP"]
+    assert "advisory_label" not in json.dumps(b)
+    # The request the gate sent and the stub's answer both follow the vendored decision@2.5 contract.
+    assert decision_2_5_problems(b, body) == []
+    art = res.artifacts
+    assert_valid_decision(art["gate_decision"])
+    assert art["gate_outcome"] == art["gate_decision"]["outcome"] == label
+    assert art["gate_decision"]["model_label"] == label
+    assert art["gate_decision"]["model_revision"] == DECISION_REVISION
+    assert "decision-test-token" not in json.dumps(art) + res.stdout
+
+
+def test_gate_systemone_low_confidence_is_stop(fake_decision, gate_vars, run_playbook, sample_request):
+    fake_decision.body = systemone_from_probs({"LOOK": 0.2, "NOTIFY": 0.2, "REVIEW": 0.2, "ACT": 0.24, "STOP": 0.16})
+    res = run_playbook("gate.yml", endpoint_vars(gate_vars, sample_request, fake_decision, "2.5"), envvars=DECISION_ENV)
+    assert res.rc == 0, res.stdout
+    assert res.artifacts["gate_outcome"] == "STOP"
+    assert_valid_decision(res.artifacts["gate_decision"])
+    assert any("onfidence" in r for r in res.artifacts["gate_decision"]["reasons"])
+
+
+def _confidence_mismatch(body):
+    body["answers"]["gate"]["confidence"] = 0.5
+    return body
+
+
+@pytest.mark.parametrize(
+    "make_body",
+    [
+        lambda: chat_from_probs(LABEL_PROBS["ACT"]),  # a 2.0 body on the 2.5 path
+        lambda: {"answers": {}},
+        lambda: _confidence_mismatch(systemone_from_probs(LABEL_PROBS["ACT"])),
+    ],
+    ids=["chat-body", "no-gate-answer", "confidence-mismatch"],
+)
+def test_gate_systemone_malformed_is_stop(make_body, fake_decision, gate_vars, run_playbook, sample_request):
+    fake_decision.body = make_body()
+    res = run_playbook("gate.yml", endpoint_vars(gate_vars, sample_request, fake_decision, "2.5"), envvars=DECISION_ENV)
+    assert res.rc == 0, res.stdout
+    assert res.artifacts["gate_outcome"] == "STOP"
+    assert res.artifacts["gate_decision"] is None
+    assert res.artifacts["gate_rejection"]["reason"] == "Label response is malformed"
+
+
+@pytest.mark.parametrize("generation", GENERATIONS)
+def test_gate_records_unpinned_without_a_revision(generation, fake_decision, gate_vars, run_playbook, sample_request):
+    """The revision never falls back to the model name."""
+    fake_decision.body = decision_body(generation, "ACT")
+    ev = endpoint_vars(gate_vars, sample_request, fake_decision, generation, decision_revision="")
+    res = run_playbook("gate.yml", ev, envvars=DECISION_ENV)
+    assert res.rc == 0, res.stdout
+    assert_valid_decision(res.artifacts["gate_decision"])
+    assert res.artifacts["gate_decision"]["model_revision"] == "unpinned"
+
+
+def test_recorded_labels_stay_decision_2_0(inbox, gate_vars, run_playbook, sample_request, label_body):
+    """The published replay reads recorded Decision 2.0 labels whatever decision_generation says."""
+    inbox.load(labels={sample_request["request_id"]: label_body("ACT")})
+    res = run_playbook("gate.yml", gate_vars(sample_request, decision_generation="2.5"))
+    assert res.rc == 0, res.stdout
+    assert res.artifacts["gate_outcome"] == "ACT"
+    assert res.artifacts["gate_decision"]["model_revision"].startswith("recorded-labels@")
+
+
+def test_unknown_generation_fails_the_job(fake_decision, gate_vars, run_playbook, sample_request):
+    """An operator setting outside 2.0 and 2.5 is a configuration error, not a request to read."""
+    fake_decision.body = decision_body("2.0", "ACT")
+    res = run_playbook("gate.yml", endpoint_vars(gate_vars, sample_request, fake_decision, "3.0"), envvars=DECISION_ENV)
+    assert res.rc != 0
+    assert fake_decision.requests == []
+    assert res.artifacts.get("gate_outcome") in (None, "STOP")
 
 
 def test_advisory_ignored(inbox, gate_vars, run_playbook, sample_request, label_body):
