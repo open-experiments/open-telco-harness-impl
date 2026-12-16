@@ -159,12 +159,13 @@ def test_both_profiles_load_with_the_runner_loader():
 # ---------------------------------------------------------------- Decision generation and revision
 
 ENDPOINT = {"CLOSED_LOOP_DECISION_ENDPOINT": "https://decision.example.invalid"}
+PINNED = {"CLOSED_LOOP_DECISION_REVISION": "0123abcd"}
 
 
 def _live(**env):
     from runner.profile import load_profile
 
-    return load_profile(LIVE, environ={**ENDPOINT, **env})
+    return load_profile(LIVE, environ={**ENDPOINT, **PINNED, **env})
 
 
 def test_decision_2_0_needs_the_model_name():
@@ -205,9 +206,35 @@ def test_revision_is_never_read_from_the_model_name():
     from runner.profile import ProfileError
 
     ev = _live(CLOSED_LOOP_DECISION_MODEL="otel-decision").job_extravars()
-    assert "decision_revision" not in ev  # the gate records "unpinned"
+    assert (ev["decision_model"], ev["decision_revision"]) == ("otel-decision", "0123abcd")
     with pytest.raises(ProfileError, match="CLOSED_LOOP_DECISION_REVISION"):
         _live(CLOSED_LOOP_DECISION_MODEL="otel-decision" + "@" + "0123abcd")
+
+
+@pytest.mark.parametrize("generation", ["2.0", "2.5"])
+@pytest.mark.parametrize("revision", [None, "", "   ", "main", "MAIN", "master", "HEAD", "latest", "unpinned"])
+def test_endpoint_mode_refuses_to_start_without_a_pinned_revision(generation, revision):
+    """Endpoint mode fails closed at load time: no revision, or a floating one, is an error."""
+    from runner.profile import ProfileError, load_profile
+
+    env = {**ENDPOINT, "CLOSED_LOOP_DECISION_MODEL": "otel-decision", "CLOSED_LOOP_DECISION_GENERATION": generation}
+    if revision is not None:
+        env["CLOSED_LOOP_DECISION_REVISION"] = revision
+    with pytest.raises(ProfileError, match="pinned revision"):
+        load_profile(LIVE, environ=env)
+
+
+@pytest.mark.parametrize("revision", ["0123abcd", "0123456789abcdef0123456789abcdef01234567", "v2.5.0"])
+def test_endpoint_mode_accepts_a_pinned_revision(revision):
+    assert _live(CLOSED_LOOP_DECISION_MODEL="otel-decision", CLOSED_LOOP_DECISION_REVISION=revision).decision_revision == revision
+
+
+def test_offline_profile_needs_no_revision():
+    from runner.profile import load_profile
+
+    prof = load_profile(OFFLINE, environ={})
+    assert prof.label_source == "recorded"
+    assert "decision_revision" not in prof.job_extravars()
 
 
 def test_offline_profile_passes_decision_2_0():

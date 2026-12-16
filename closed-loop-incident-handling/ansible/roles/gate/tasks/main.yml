@@ -48,6 +48,22 @@
           else 'Action request has an unusable request_id') }}
   when: not (gate_request_valid | bool)
 
+# ---------------------------------------------------------------- pinned revision
+# Endpoint mode never runs unpinned: with no decision_revision, or a floating
+# name such as main, every request ends as a fail-closed STOP before the skip
+# table or any Decision call. Recorded labels (the offline replay) need none.
+
+- name: Stop when endpoint mode has no pinned Decision revision
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    gate_reject_reason: >-
+      Endpoint mode needs a pinned decision_revision (a commit hash or fixed tag,
+      never empty or a floating name such as main)
+  when: >-
+    label_source == 'endpoint'
+    and ((decision_revision | default('', true) | string | trim | lower)
+         in ['', 'main', 'master', 'head', 'latest', 'unpinned'])
+
 # ---------------------------------------------------------------- skip table
 # The decision gate skip table decides read, notify, and write_high requests,
 # write_low requests under a LOOK or NOTIFY ceiling, and an unknown class or
@@ -192,11 +208,11 @@
              gate_decided_at, 'dec-' ~ (gate_request.request_id | hash('sha1'))[:16]) }}
   vars:
     # The revision comes from its own variable, never from the model name;
-    # an endpoint run with no revision set records "unpinned".
+    # endpoint mode stopped above when it was not pinned.
     gate_model_revision: >-
       {{ ('recorded-labels@' ~ tape_set_version)
          if label_source == 'recorded'
-         else ((decision_revision | default('', true) | string | trim) or 'unpinned') }}
+         else (decision_revision | string | trim) }}
     gate_decided_at: "{{ gate_fixed_time | default(now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')) }}"
 
 - name: Check the gate decision against the schema (a failure here is a bug)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -50,3 +52,29 @@ def test_run_info_uses_the_local_ansible_core_for_the_local_stack(monkeypatch):
     stack = SimpleNamespace(label_source="recorded", node_mode="inline", local=True, urls={})
     monkeypatch.setattr(replay.metadata, "version", lambda name: "2.18.20")
     assert replay.run_info({}, stack)["ansible_core"] == "2.18.20"
+
+
+@pytest.mark.parametrize("revision", [None, "", "main", "unpinned"])
+def test_run_info_refuses_an_unpinned_endpoint_run(monkeypatch, revision):
+    stack = SimpleNamespace(label_source="endpoint", node_mode="inline", local=True, urls={})
+    if revision is None:
+        monkeypatch.delenv("CLOSED_LOOP_DECISION_REVISION", raising=False)
+    else:
+        monkeypatch.setenv("CLOSED_LOOP_DECISION_REVISION", revision)
+    with pytest.raises(ValueError, match="pinned"):
+        replay.run_info({}, stack)
+
+
+def test_run_info_records_the_pinned_revision(monkeypatch):
+    stack = SimpleNamespace(label_source="endpoint", node_mode="inline", local=True, urls={})
+    monkeypatch.setenv("CLOSED_LOOP_DECISION_REVISION", "0123abcd")
+    monkeypatch.setattr(replay.metadata, "version", lambda name: "2.18.20")
+    info = replay.run_info({}, stack)
+    assert (info["label_source"], info["model_revision"]) == ("model", "0123abcd")
+
+
+def test_run_info_needs_no_revision_for_recorded_labels(monkeypatch):
+    stack = SimpleNamespace(label_source="recorded", node_mode="inline", local=True, urls={})
+    monkeypatch.delenv("CLOSED_LOOP_DECISION_REVISION", raising=False)
+    monkeypatch.setattr(replay.metadata, "version", lambda name: "2.18.20")
+    assert replay.run_info({}, stack)["model_revision"].startswith("recorded-labels@")

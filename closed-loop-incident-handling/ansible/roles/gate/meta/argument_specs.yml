@@ -58,7 +58,8 @@ argument_specs:
         default: ""
         description:
           - Pinned checkpoint revision recorded as model_revision in endpoint
-            mode; "unpinned" is recorded when it is empty.
+            mode. Endpoint mode stops every request (fail closed) when it is
+            empty or a floating name such as main. Recorded mode ignores it.
       decision_timeout_s:
         type: int
         default: 10

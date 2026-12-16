@@ -12,9 +12,10 @@ CLOSED_LOOP_PROFILE names a YAML file (default config/offline.yml). Environment 
     Decision 2.5 request behind the gateway.
   - CLOSED_LOOP_DECISION_MODEL: the plain served name (for example otel-decision),
     required for 2.0 only, since 2.5 requests carry no model.
-  - CLOSED_LOOP_DECISION_REVISION (optional): the pinned checkpoint revision the gate
-    records. It is never read from the model name; the gate records "unpinned" when
-    it is unset.
+  - CLOSED_LOOP_DECISION_REVISION (required): the pinned checkpoint revision the gate
+    records. It is never read from the model name. Endpoint mode refuses to start
+    without it, or with a floating name such as main (see FLOATING_REVISIONS);
+    recorded (offline replay) mode does not need it.
   The token CLOSED_LOOP_DECISION_TOKEN reaches jobs only as an environment variable.
 
 URLs reach the playbooks only from here, never from a request.
@@ -33,6 +34,8 @@ CLOSED_LOOP_ROOT = Path(__file__).resolve().parents[2]
 LABEL_SOURCES = ("recorded", "endpoint")
 NODE_MODES = ("inline", "strict")
 DECISION_GENERATIONS = ("2.0", "2.5")
+# Names that move with the repository, so they pin nothing. Compared lowercased.
+FLOATING_REVISIONS = ("main", "master", "head", "latest", "unpinned")
 
 
 class ProfileError(ValueError):
@@ -150,6 +153,11 @@ def load_profile(path=None, environ: Optional[Mapping[str, str]] = None) -> Prof
             )
         if not endpoint.startswith(("http://", "https://")):
             raise ProfileError("CLOSED_LOOP_DECISION_ENDPOINT must be http(s)")
+        if not revision or revision.lower() in FLOATING_REVISIONS:
+            raise ProfileError(
+                "endpoint mode needs CLOSED_LOOP_DECISION_REVISION set to the pinned revision of the "
+                "Decision checkpoint (a commit hash or fixed tag, never main or unset)"
+            )
 
     version_file = paths.get("tape_set_version_file")
     return Profile(

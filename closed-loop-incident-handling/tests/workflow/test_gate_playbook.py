@@ -294,15 +294,39 @@ def test_gate_systemone_malformed_is_stop(make_body, fake_decision, gate_vars, r
     assert res.artifacts["gate_rejection"]["reason"] == "Label response is malformed"
 
 
+@pytest.mark.parametrize("revision", ["", "  ", "main", "Latest", "unpinned"])
 @pytest.mark.parametrize("generation", GENERATIONS)
-def test_gate_records_unpinned_without_a_revision(generation, fake_decision, gate_vars, run_playbook, sample_request):
-    """The revision never falls back to the model name."""
+def test_gate_stops_without_a_pinned_revision(generation, revision, fake_decision, gate_vars, run_playbook, sample_request):
+    """Endpoint mode fails closed without a pinned revision, and never calls the Decision slot."""
     fake_decision.body = decision_body(generation, "ACT")
-    ev = endpoint_vars(gate_vars, sample_request, fake_decision, generation, decision_revision="")
+    ev = endpoint_vars(gate_vars, sample_request, fake_decision, generation, decision_revision=revision)
     res = run_playbook("gate.yml", ev, envvars=DECISION_ENV)
     assert res.rc == 0, res.stdout
-    assert_valid_decision(res.artifacts["gate_decision"])
-    assert res.artifacts["gate_decision"]["model_revision"] == "unpinned"
+    assert fake_decision.requests == []
+    assert res.artifacts["gate_outcome"] == "STOP"
+    assert res.artifacts["gate_decision"] is None
+    assert res.artifacts["gate_rejection"]["reason"].startswith("Endpoint mode needs a pinned decision_revision")
+    assert res.artifacts["gate_rejection"]["request_id"] == sample_request["request_id"]
+
+
+def test_gate_stops_a_skip_table_request_without_a_pinned_revision(fake_decision, gate_vars, run_playbook, sample_request):
+    """The refusal covers every request in endpoint mode, not only those that reach the Decision call."""
+    req = {**sample_request, "risk_class": "write_high"}
+    ev = gate_vars(req, label_source="endpoint", decision_endpoint=fake_decision.url, decision_revision="")
+    res = run_playbook("gate.yml", ev, envvars=DECISION_ENV)
+    assert res.rc == 0, res.stdout
+    assert fake_decision.requests == []
+    assert res.artifacts["gate_outcome"] == "STOP"
+    assert res.artifacts["gate_rejection"]["reason"].startswith("Endpoint mode needs a pinned decision_revision")
+
+
+def test_recorded_labels_need_no_revision(inbox, gate_vars, run_playbook, sample_request, label_body):
+    """The offline replay reads recorded labels and records the tape set, so no revision is needed."""
+    inbox.load(labels={sample_request["request_id"]: label_body("ACT")})
+    res = run_playbook("gate.yml", gate_vars(sample_request, decision_revision=""))
+    assert res.rc == 0, res.stdout
+    assert res.artifacts["gate_outcome"] == "ACT"
+    assert res.artifacts["gate_decision"]["model_revision"].startswith("recorded-labels@")
 
 
 def test_recorded_labels_stay_decision_2_0(inbox, gate_vars, run_playbook, sample_request, label_body):

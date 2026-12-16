@@ -115,7 +115,10 @@ def run_info(profile: dict, stack) -> dict:
         revision = f"recorded-labels@{version}"
     else:
         # The revision has its own variable, never parsed from the model name.
-        revision = os.environ.get("CLOSED_LOOP_DECISION_REVISION", "").strip() or "unpinned"
+        # Endpoint mode never runs unpinned (the profile loader refuses it too).
+        revision = os.environ.get("CLOSED_LOOP_DECISION_REVISION", "").strip()
+        if not revision or revision.lower() in ("main", "master", "head", "latest", "unpinned"):
+            raise ValueError("endpoint mode needs a pinned CLOSED_LOOP_DECISION_REVISION")
     core = None
     if not getattr(stack, "local", True):
         # Compose: the jobs run in the runner's image, so ask the runner.

@@ -17,8 +17,8 @@
 #   CLOSED_LOOP_DECISION_MODEL is the plain served name (otel-decision), never a
 #   name with a revision suffix; it is needed for 2.0 only.
 #   CLOSED_LOOP_DECISION_REVISION is the pinned revision of the Decision
-#   checkpoint, never a floating "main"; the gate records it as model_revision,
-#   or "unpinned" when it is unset.
+#   checkpoint, never a floating "main"; the gate records it as model_revision.
+#   It is required: endpoint mode refuses to run when it is unset or floating.
 #
 # Tokens are environment variables only, never values in this file. The
 # service URLs stay the local defaults here so the diff to offline.yml is the
