@@ -69,7 +69,22 @@ def test_build_writes_dated_report_and_index(repo, policy):
     index = (repo / "results" / "README.md").read_text(encoding="utf-8")
     assert "Latest: [2026-11-17](2026-11-17/report.md)" in index
     assert data["run"]["label_source"] == "recorded"
-    assert "used recorded Decision 2.0 labels" in index
+    assert "used recorded Decision 2.0 labels, whatever its date" in index
+    assert "none was run against Decision 2.5" in index
+    assert "| 2026-11-17 | Recorded Decision 2.0 | [report.md]" in index
+
+
+def test_index_labels_a_model_run_by_revision(repo):
+    assert _build(repo) == 0
+    path = repo / "results" / "2026-11-17" / "report.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["run"]["label_source"] = "model"
+    data["run"]["model_revision"] = "0123abcd"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    report_cli.write_index(repo / "results")
+    index = (repo / "results" / "README.md").read_text(encoding="utf-8")
+    assert "| 2026-11-17 | Decision model, revision `0123abcd` |" in index
+    assert "recorded Decision 2.0 labels" not in index
 
 
 def test_index_lists_newest_first(repo, monkeypatch):

@@ -409,18 +409,38 @@ def write_report(report: dict, out_dir: Path) -> None:
 
 
 # Every published replay reads recorded labels, which are Decision 2.0
-# chat-completions readouts; the index says so while that holds.
+# chat-completions readouts; the index says so while that holds. The reports
+# themselves cannot: their opening statement is a schema const and the schema
+# allows no free-text note, so the index carries the generation, per row too.
 INDEX_GENERATION_NOTE = (
-    "Each replay listed here used recorded Decision 2.0 labels. "
+    "Each replay listed here used recorded Decision 2.0 labels, whatever its date: "
+    "none was run against Decision 2.5 or any live model. "
+    "The reports say \"recorded Decision labels\" because their opening sentence is "
+    "fixed by the report schema. "
     "A Decision 2.5 replay is captured when a GPU is available."
 )
 
 
-def _label_source(report_json: Path) -> str | None:
+def _run(report_json: Path) -> dict:
     try:
-        return json.loads(report_json.read_text(encoding="utf-8"))["run"]["label_source"]
+        run = json.loads(report_json.read_text(encoding="utf-8"))["run"]
     except (OSError, ValueError, KeyError, TypeError):
-        return None
+        return {}
+    return run if isinstance(run, dict) else {}
+
+
+def _label_source(report_json: Path) -> str | None:
+    return _run(report_json).get("label_source")
+
+
+def _labels_cell(report_json: Path) -> str:
+    """What produced the Decision labels of one dated report, for the index row."""
+    run = _run(report_json)
+    if run.get("label_source") == "recorded":
+        return "Recorded Decision 2.0"
+    if run.get("label_source") == "model":
+        return f"Decision model, revision `{run.get('model_revision', 'unknown')}`"
+    return "unknown"
 
 
 def write_index(results_dir: Path) -> None:
@@ -435,8 +455,9 @@ def write_index(results_dir: Path) -> None:
         lines += [INDEX_GENERATION_NOTE, ""]
     if dates:
         lines += [f"Latest: [{dates[0]}]({dates[0]}/report.md)", ""]
-    lines += _table(["Date", "Report", "Data"],
-                    [[d, f"[report.md]({d}/report.md)", f"[report.json]({d}/report.json)"] for d in dates])
+    lines += _table(["Date", "Decision labels", "Report", "Data"],
+                    [[d, _labels_cell(results_dir / d / "report.json"),
+                      f"[report.md]({d}/report.md)", f"[report.json]({d}/report.json)"] for d in dates])
     (results_dir / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
