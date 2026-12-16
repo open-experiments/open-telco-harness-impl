@@ -21,8 +21,14 @@ paths:                        # relative to closed-loop-incident-handling/
 
 decision:
   timeout_s: 10
-  api_path: /v1/chat/completions   # the path the gate role calls (endpoint mode only)
-  logprobs: true
+  # The path the gate role calls in endpoint mode, by Decision generation. The
+  # role picks it from CLOSED_LOOP_DECISION_GENERATION and never reads this key,
+  # so flipping the generation cannot leave a wrong path; tests hold both
+  # entries equal to the role.
+  api_path:
+    "2.0": /v1/chat/completions
+    "2.5": /v1/systemone
+  logprobs: true                  # Decision 2.0 only; 2.5 returns probabilities itself
 
 services:
   inbox_url: http://127.0.0.1:8720

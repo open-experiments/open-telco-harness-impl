@@ -18,6 +18,7 @@ import yaml
 CLOSED_LOOP_ROOT = Path(__file__).resolve().parents[2]
 OFFLINE = CLOSED_LOOP_ROOT / "config" / "offline.yml"
 LIVE = CLOSED_LOOP_ROOT / "config" / "live.example.yml"
+COMPOSE = CLOSED_LOOP_ROOT / "config" / "compose.yml"
 GATE_TASKS = CLOSED_LOOP_ROOT / "ansible" / "roles" / "gate" / "tasks" / "main.yml"
 ALLOWED_DIFF = {"profile", "agent_driver", "label_source", "endpoint_env"}
 AGENT_ENV = {"endpoint": "CLOSED_LOOP_AGENT_ENDPOINT", "model": "CLOSED_LOOP_AGENT_MODEL", "token": "CLOSED_LOOP_AGENT_TOKEN"}
@@ -48,7 +49,7 @@ PROFILE_SCHEMA = {
             "additionalProperties": False,
             "properties": {
                 "timeout_s": {"type": "integer", "minimum": 1},
-                "api_path": {"const": "/v1/chat/completions"},
+                "api_path": {"const": {"2.0": "/v1/chat/completions", "2.5": "/v1/systemone"}},
                 "logprobs": {"const": True},
             },
         },
@@ -89,7 +90,7 @@ def flatten(d: dict, prefix: str = "") -> dict:
 # ---------------------------------------------------------------- profiles
 
 
-@pytest.mark.parametrize("path", [OFFLINE, LIVE], ids=["offline", "live"])
+@pytest.mark.parametrize("path", [OFFLINE, COMPOSE, LIVE], ids=["offline", "compose", "live"])
 def test_profile_matches_the_local_schema(path):
     jsonschema.validate(load(path), PROFILE_SCHEMA)
 
@@ -109,18 +110,25 @@ def test_live_example_names_the_endpoint_env_vars():
     assert env["decision"] == DECISION_ENV
 
 
-@pytest.mark.parametrize("path", [OFFLINE, LIVE], ids=["offline", "live"])
-def test_no_profile_names_another_decision_endpoint(path):
-    text = path.read_text(encoding="utf-8")
-    assert "systemone" not in text.lower()
+def _gate_role_paths() -> dict:
+    """Decision path the gate role calls, by generation, read from its uri tasks."""
+    text = GATE_TASKS.read_text(encoding="utf-8")
+    out = {}
+    for task in re.split(r"\n(?=- name:)", text):
+        url = re.search(r'url:\s*"\{\{\s*decision_endpoint\s*\}\}(/[^"]+)"', task)
+        gen = re.search(r"gate_generation == '([0-9.]+)'", task)
+        if url and gen:
+            out[gen.group(1)] = url.group(1)
+    return out
 
 
-def test_live_decision_path_is_chat_completions_and_matches_the_gate_role():
-    path = load(LIVE)["decision"]["api_path"]
-    assert path.endswith("/v1/chat/completions")
-    m = re.search(r'url:\s*"\{\{\s*decision_endpoint\s*\}\}(/[^"]+)"', GATE_TASKS.read_text(encoding="utf-8"))
-    assert m and m.group(1) == path
-    assert load(LIVE)["decision"]["logprobs"] is True
+@pytest.mark.parametrize("path", [OFFLINE, COMPOSE, LIVE], ids=["offline", "compose", "live"])
+def test_profile_decision_paths_match_the_gate_role_by_generation(path):
+    """Flipping CLOSED_LOOP_DECISION_GENERATION cannot leave a wrong path in a profile."""
+    role = _gate_role_paths()
+    assert role == {"2.0": "/v1/chat/completions", "2.5": "/v1/systemone"}
+    assert load(path)["decision"]["api_path"] == role
+    assert load(path)["decision"]["logprobs"] is True
 
 
 def test_live_example_comments_say_logprobs_and_pinned_revision():
@@ -128,6 +136,17 @@ def test_live_example_comments_say_logprobs_and_pinned_revision():
     assert "/v1/chat/completions" in text and "logprobs" in text
     assert "pinned revision" in text
     assert "plain served name" in text
+
+
+def test_live_example_documents_how_to_run_decision_2_5():
+    text = LIVE.read_text(encoding="utf-8")
+    assert "Running Decision 2.5" in text
+    assert "CLOSED_LOOP_DECISION_GENERATION=2.5" in text
+    assert "/v1/systemone with no model field" in text
+    assert "CLOSED_LOOP_DECISION_MODEL is not needed" in text
+    # Model names stay plain; the revision lives in its own variable.
+    assert not re.search(r"CLOSED_LOOP_DECISION_MODEL=\S*@", text)
+    assert "CLOSED_LOOP_DECISION_REVISION=<pinned" in text
 
 
 @pytest.mark.parametrize("path", [OFFLINE, LIVE], ids=["offline", "live"])

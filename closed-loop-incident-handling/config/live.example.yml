@@ -20,6 +20,28 @@
 #   checkpoint, never a floating "main"; the gate records it as model_revision.
 #   It is required: endpoint mode refuses to run when it is unset or floating.
 #
+# Running Decision 2.0 (the default):
+#   CLOSED_LOOP_DECISION_ENDPOINT=<gateway base URL>
+#   CLOSED_LOOP_DECISION_MODEL=otel-decision           # plain served name
+#   CLOSED_LOOP_DECISION_REVISION=<pinned commit hash of the 2.0 checkpoint>
+#   CLOSED_LOOP_DECISION_TOKEN=<gateway token>
+#   The gate POSTs to <endpoint>/v1/chat/completions with model otel-decision
+#   and reads the label from the first-token logprobs (label-mass floor).
+#
+# Running Decision 2.5:
+#   CLOSED_LOOP_DECISION_GENERATION=2.5
+#   CLOSED_LOOP_DECISION_ENDPOINT=<gateway base URL>   # the same gateway
+#   CLOSED_LOOP_DECISION_REVISION=<pinned commit hash of the 2.5 checkpoint>
+#   CLOSED_LOOP_DECISION_TOKEN=<gateway token>
+#   CLOSED_LOOP_DECISION_MODEL is not needed and not sent. The gate POSTs to
+#   <endpoint>/v1/systemone with no model field; the gateway route selects the
+#   Decision 2.5 server, so the gateway must expose /v1/systemone. The gate
+#   applies the policy's confidence floor to the returned probabilities.
+#   Set the revision to the 2.5 checkpoint when you flip the generation: the
+#   gate records whatever revision you give it.
+#   decision.api_path below is keyed by generation, so nothing else in this
+#   file changes when you switch.
+#
 # Tokens are environment variables only, never values in this file. The
 # service URLs stay the local defaults here so the diff to offline.yml is the
 # driver and label source only; a cluster run sets its own URLs.
@@ -51,8 +73,14 @@ paths:                        # relative to closed-loop-incident-handling/
 
 decision:
   timeout_s: 10
-  api_path: /v1/chat/completions   # the path the gate role calls for Decision 2.0 (endpoint mode only)
-  logprobs: true
+  # The path the gate role calls in endpoint mode, by Decision generation. The
+  # role picks it from CLOSED_LOOP_DECISION_GENERATION and never reads this key,
+  # so flipping the generation cannot leave a wrong path; tests hold both
+  # entries equal to the role.
+  api_path:
+    "2.0": /v1/chat/completions
+    "2.5": /v1/systemone
+  logprobs: true                  # Decision 2.0 only; 2.5 returns probabilities itself
 
 services:
   inbox_url: http://127.0.0.1:8720

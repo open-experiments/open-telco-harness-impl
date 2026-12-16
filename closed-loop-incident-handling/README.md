@@ -98,6 +98,14 @@ skip table leaves to the Decision call. No code changes.
 A model name never carries a revision suffix. The revision has its own
 variable, and the runner rejects a model name with one.
 
+To run Decision 2.5, set `CLOSED_LOOP_DECISION_GENERATION=2.5`, point
+`CLOSED_LOOP_DECISION_ENDPOINT` at the same gateway (it must expose
+`/v1/systemone`), and set `CLOSED_LOOP_DECISION_REVISION` to the pinned 2.5
+revision. `CLOSED_LOOP_DECISION_MODEL` is not needed. The profile's
+`decision.api_path` is keyed by generation and only documents the path the
+gate role calls, so nothing else in the profile changes. The comments in
+[config/live.example.yml](config/live.example.yml) list both setups.
+
 The two Decision paths:
 
 - **Decision 2.0.** The `decision_request` filter in the gate collection
