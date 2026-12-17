@@ -51,6 +51,9 @@ argument_specs:
         description:
           - Plain served name of the Decision slot, sent as model in Decision
             2.0 requests. Never carries a revision suffix.
+          - For Decision 2.5 it is the expected served name; when non-empty,
+            an answer whose model is missing or differs is a fail-closed
+            STOP. Empty only records the served name.
       decision_generation:
         type: str
         choices: ["2.0", "2.5"]
@@ -64,8 +67,9 @@ argument_specs:
         default: ""
         description:
           - Pinned checkpoint revision recorded as model_revision in endpoint
-            mode. Endpoint mode stops every request (fail closed) when it is
-            empty or a floating name such as main. Recorded mode ignores it.
+            mode. Endpoint mode stops every request (fail closed) unless it is
+            a full 40-character lowercase commit hash (the allowlist in
+            services/runner/profile.py). Recorded mode ignores it.
       decision_timeout_s:
         type: int
         default: 10

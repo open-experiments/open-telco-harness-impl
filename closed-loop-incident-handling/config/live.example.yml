@@ -17,7 +17,8 @@
 #   CLOSED_LOOP_DECISION_MODEL is the plain served name (otel-decision), never a
 #   name with a revision suffix; it is needed for 2.0 only.
 #   CLOSED_LOOP_DECISION_REVISION is the pinned revision of the Decision
-#   checkpoint, never a floating "main"; the gate records it as model_revision.
+#   checkpoint, a full 40-character lowercase commit hash, never a branch, tag
+#   or floating "main"; the gate records it as model_revision.
 #   It is required: endpoint mode refuses to run when it is unset or floating.
 #
 # Running Decision 2.0 (the default):
@@ -33,7 +34,8 @@
 #   CLOSED_LOOP_DECISION_ENDPOINT=<gateway base URL>   # the same gateway
 #   CLOSED_LOOP_DECISION_REVISION=<pinned commit hash of the 2.5 checkpoint>
 #   CLOSED_LOOP_DECISION_TOKEN=<gateway token>
-#   CLOSED_LOOP_DECISION_MODEL is not needed and not sent. The gate POSTs to
+#   CLOSED_LOOP_DECISION_MODEL is not needed and not sent; if set (otel-decision),
+#   the gate checks it against the model each answer reports. The gate POSTs to
 #   <endpoint>/v1/systemone with no model field; the gateway route selects the
 #   Decision 2.5 server, so the gateway must expose /v1/systemone. The gate
 #   applies the policy's confidence floor to the returned probabilities.

@@ -26,6 +26,7 @@
       {{ {'gate_decision': gate_decision,
           'gate_outcome': gate_decision.outcome,
           'gate_rejection': none,
+          'gate_served_model': none,
           'label_mass': none,
           'required_approver': gate_decision.required_approver} }}
     per_host: false

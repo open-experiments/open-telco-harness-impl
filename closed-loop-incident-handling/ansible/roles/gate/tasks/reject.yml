@@ -11,6 +11,7 @@
       gate_decision: null
       gate_outcome: STOP
       gate_rejection: "{{ gate_rejection }}"
+      gate_served_model: null
       label_mass: null
       required_approver: null
     per_host: false

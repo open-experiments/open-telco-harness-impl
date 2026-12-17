@@ -91,8 +91,8 @@ skip table leaves to the Decision call. No code changes.
 |---|---|
 | `CLOSED_LOOP_DECISION_ENDPOINT` | Gateway base URL for the Decision slot (required in endpoint mode) |
 | `CLOSED_LOOP_DECISION_GENERATION` | `2.0` (default) or `2.5`: which Decision contract the gate follows |
-| `CLOSED_LOOP_DECISION_MODEL` | Plain served name, `otel-decision`; needed for 2.0 only, since 2.5 requests carry no `model` |
-| `CLOSED_LOOP_DECISION_REVISION` | Pinned checkpoint revision (commit hash or fixed tag), recorded as `model_revision` in each gate decision. Required in endpoint mode: the runner refuses to start, and the gate stops every request, when it is unset or a floating name such as `main` |
+| `CLOSED_LOOP_DECISION_MODEL` | Plain served name, `otel-decision`; needed for 2.0 only, since 2.5 requests carry no `model`. With 2.5 it is optional: when set, an answer whose `model` is missing or different is STOP |
+| `CLOSED_LOOP_DECISION_REVISION` | Pinned checkpoint revision, a full 40-character lowercase commit hash, recorded as `model_revision` in each gate decision. Required in endpoint mode: the runner refuses to start, and the gate stops every request, when it is anything else (unset, a branch, a tag, a short hash, or a name such as `main`) |
 | `CLOSED_LOOP_DECISION_TOKEN` | Bearer token for the gateway; reaches the gate job only as an environment variable |
 
 A model name never carries a revision suffix. The revision has its own
@@ -101,7 +101,10 @@ variable, and the runner rejects a model name with one.
 To run Decision 2.5, set `CLOSED_LOOP_DECISION_GENERATION=2.5`, point
 `CLOSED_LOOP_DECISION_ENDPOINT` at the same gateway (it must expose
 `/v1/systemone`), and set `CLOSED_LOOP_DECISION_REVISION` to the pinned 2.5
-revision. `CLOSED_LOOP_DECISION_MODEL` is not needed. The profile's
+revision. `CLOSED_LOOP_DECISION_MODEL` is not needed; set it to the served
+name (`otel-decision`) to have the gate check the `model` in each answer.
+The gate publishes that served name as `gate_served_model` next to the gate
+decision either way. The profile's
 `decision.api_path` is keyed by generation and only documents the path the
 gate role calls, so nothing else in the profile changes. The comments in
 [config/live.example.yml](config/live.example.yml) list both setups.

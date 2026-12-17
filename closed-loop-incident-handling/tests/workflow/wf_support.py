@@ -23,7 +23,7 @@ POLICY_FILE = "policy/noc-gate-policy-1.yml"
 STAGE_REGISTER_FILE = ANSIBLE_DIR / "policy" / "stage-register.yml"
 TAPE_SET_VERSION = "tapes-test-0001"
 # Pinned Decision checkpoint revision for endpoint-mode runs (its own variable, never in the model name).
-DECISION_REVISION = "0123456789abcdef"
+DECISION_REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 # Check nodes of the workflow graph, in chain order (test_graph checks the file
 # matches; test_check_parity runs every one against every outcome).
@@ -109,7 +109,8 @@ def systemone_from_probs(probs: dict, confidence: float | None = None) -> dict:
         n = len(GATE_LABELS)
         confidence = round((n * top - 1) / (n - 1), 6)
     return {
-        "model": "OTel-2.5-Decision",
+        # The served name strands-decider is started with (--model-name otel-decision).
+        "model": "otel-decision",
         "answers": {"gate": {"type": "choice", "choice": choice, "probabilities": full, "confidence": confidence}},
         "usage": {"input_tokens": 812, "output_tokens": 1},
         "latency_ms": 41,

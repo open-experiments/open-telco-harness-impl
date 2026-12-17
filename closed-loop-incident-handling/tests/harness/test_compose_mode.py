@@ -19,6 +19,7 @@ from harness.loop import stack_from_profile
 from harness_support import CLOSED_LOOP_ROOT
 
 ENV = {"CLOSED_LOOP_ADMIN_TOKEN": "a" * 32, "CLOSED_LOOP_READ_TOKEN": "r" * 32, "CLOSED_LOOP_GATEWAY_KEY": "k" * 32}
+REV = "0123456789abcdef0123456789abcdef01234567"
 PROFILE = yaml.safe_load((CLOSED_LOOP_ROOT / "config" / "compose.yml").read_text(encoding="utf-8"))
 
 
@@ -54,7 +55,7 @@ def test_run_info_uses_the_local_ansible_core_for_the_local_stack(monkeypatch):
     assert replay.run_info({}, stack)["ansible_core"] == "2.18.20"
 
 
-@pytest.mark.parametrize("revision", [None, "", "main", "unpinned"])
+@pytest.mark.parametrize("revision", [None, "", "main", "unpinned", "dev", "v2", "0123abcd", "0123456789ABCDEF0123456789ABCDEF01234567"])
 def test_run_info_refuses_an_unpinned_endpoint_run(monkeypatch, revision):
     stack = SimpleNamespace(label_source="endpoint", node_mode="inline", local=True, urls={})
     if revision is None:
@@ -67,10 +68,10 @@ def test_run_info_refuses_an_unpinned_endpoint_run(monkeypatch, revision):
 
 def test_run_info_records_the_pinned_revision(monkeypatch):
     stack = SimpleNamespace(label_source="endpoint", node_mode="inline", local=True, urls={})
-    monkeypatch.setenv("CLOSED_LOOP_DECISION_REVISION", "0123abcd")
+    monkeypatch.setenv("CLOSED_LOOP_DECISION_REVISION", REV)
     monkeypatch.setattr(replay.metadata, "version", lambda name: "2.18.20")
     info = replay.run_info({}, stack)
-    assert (info["label_source"], info["model_revision"]) == ("model", "0123abcd")
+    assert (info["label_source"], info["model_revision"]) == ("model", REV)
 
 
 def test_run_info_needs_no_revision_for_recorded_labels(monkeypatch):

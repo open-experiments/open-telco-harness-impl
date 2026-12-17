@@ -13,9 +13,10 @@ CLOSED_LOOP_PROFILE names a YAML file (default config/offline.yml). Environment 
   - CLOSED_LOOP_DECISION_MODEL: the plain served name (for example otel-decision),
     required for 2.0 only, since 2.5 requests carry no model.
   - CLOSED_LOOP_DECISION_REVISION (required): the pinned checkpoint revision the gate
-    records. It is never read from the model name. Endpoint mode refuses to start
-    without it, or with a floating name such as main (see FLOATING_REVISIONS);
-    recorded (offline replay) mode does not need it.
+    records. It is never read from the model name. It must be a full 40-character
+    lowercase commit hash (see REVISION_RE): endpoint mode refuses to start without
+    one, so a branch, tag, short hash or floating name such as main never pins a
+    run. Recorded (offline replay) mode does not need it.
   The token CLOSED_LOOP_DECISION_TOKEN reaches jobs only as an environment variable.
 
 URLs reach the playbooks only from here, never from a request.
@@ -24,6 +25,7 @@ URLs reach the playbooks only from here, never from a request.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping, Optional
@@ -34,8 +36,16 @@ CLOSED_LOOP_ROOT = Path(__file__).resolve().parents[2]
 LABEL_SOURCES = ("recorded", "endpoint")
 NODE_MODES = ("inline", "strict")
 DECISION_GENERATIONS = ("2.0", "2.5")
-# Names that move with the repository, so they pin nothing. Compared lowercased.
-FLOATING_REVISIONS = ("main", "master", "head", "latest", "unpinned")
+# The one revision allowlist: a full lowercase 40-hex commit, which is also what
+# Hugging Face --revision pinning needs. Branches, tags, short hashes and names
+# such as main move or can be ambiguous, so they pin nothing. The replay imports
+# valid_revision; the gate role applies the same pattern (a test keeps them equal).
+REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def valid_revision(value) -> bool:
+    """True only for a str that is exactly 40 lowercase hex characters."""
+    return isinstance(value, str) and REVISION_RE.fullmatch(value) is not None
 
 
 class ProfileError(ValueError):
@@ -153,10 +163,10 @@ def load_profile(path=None, environ: Optional[Mapping[str, str]] = None) -> Prof
             )
         if not endpoint.startswith(("http://", "https://")):
             raise ProfileError("CLOSED_LOOP_DECISION_ENDPOINT must be http(s)")
-        if not revision or revision.lower() in FLOATING_REVISIONS:
+        if not valid_revision(revision):
             raise ProfileError(
                 "endpoint mode needs CLOSED_LOOP_DECISION_REVISION set to the pinned revision of the "
-                "Decision checkpoint (a commit hash or fixed tag, never main or unset)"
+                "Decision checkpoint (a full 40-character lowercase commit hash, never a branch, tag or unset)"
             )
 
     version_file = paths.get("tape_set_version_file")

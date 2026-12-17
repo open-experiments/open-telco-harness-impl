@@ -89,20 +89,20 @@
   when: not (gate_request_valid | bool)
 
 # ---------------------------------------------------------------- pinned revision
-# Endpoint mode never runs unpinned: with no decision_revision, or a floating
-# name such as main, every request ends as a fail-closed STOP before the skip
-# table or any Decision call. Recorded labels (the offline replay) need none.
+# Endpoint mode never runs unpinned: unless decision_revision is a full
+# 40-character lowercase commit hash, every request ends as a fail-closed STOP
+# before the skip table or any Decision call. The pattern is the allowlist in
+# services/runner/profile.py (REVISION_RE). Recorded labels need none.
 
 - name: Stop when endpoint mode has no pinned Decision revision
   ansible.builtin.include_tasks: reject.yml
   vars:
     gate_reject_reason: >-
-      Endpoint mode needs a pinned decision_revision (a commit hash or fixed tag,
-      never empty or a floating name such as main)
+      Endpoint mode needs a pinned decision_revision (a full 40-character
+      lowercase commit hash, never empty, a branch, a tag or a floating name such as main)
   when: >-
     label_source == 'endpoint'
-    and ((decision_revision | default('', true) | string | trim | lower)
-         in ['', 'main', 'master', 'head', 'latest', 'unpinned'])
+    and not ((decision_revision | default('', true) | string | trim) is match('^[0-9a-f]{40}$'))
 
 # ---------------------------------------------------------------- skip table
 # The decision gate skip table decides read, notify, and write_high requests,
@@ -219,9 +219,13 @@
         gate_readout: "{{ gate_label_http.json | telco_blueprints.closed_loop_gate.label_readout(gate_policy.letter_map) }}"
       when: gate_generation == '2.0'
 
+    # The served model is checked against decision_model when one is set, and
+    # recorded either way; an empty decision_model only records it.
     - name: Read label probabilities and confidence from the systemone answer (Decision 2.5)
       ansible.builtin.set_fact:
-        gate_readout: "{{ gate_label_http.json | telco_blueprints.closed_loop_gate.systemone_readout(gate_policy) }}"
+        gate_readout: >-
+          {{ gate_label_http.json
+             | telco_blueprints.closed_loop_gate.systemone_readout(gate_policy, decision_model | default('', true)) }}
       when: gate_generation == '2.5'
 
     - name: Decide the outcome
@@ -270,6 +274,7 @@
       {{ {'gate_decision': gate_decision,
           'gate_outcome': gate_decision.outcome,
           'gate_rejection': none,
+          'gate_served_model': (gate_readout.served_model | default(none)),
           'label_mass': gate_result.mass | float,
           'required_approver': gate_decision.required_approver} }}
     per_host: false

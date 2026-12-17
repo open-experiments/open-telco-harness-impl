@@ -277,3 +277,73 @@ def test_malformed_2_5_readout_stops_or_raises(policy, bad):
 def test_filters_are_exposed():
     names = set(gate.FilterModule().filters())
     assert {"decision_request_systemone", "systemone_readout"} <= names
+
+
+# ---- the served model name (ME-02) -----------------------------------------------
+
+SERVED = "otel-decision"
+
+
+def _with_model(model):
+    body = answer(CONFIDENT_ACT)
+    body["model"] = model
+    return body
+
+
+def _without_model():
+    body = answer(CONFIDENT_ACT)
+    del body["model"]
+    return body
+
+
+def test_readout_returns_the_served_model(policy):
+    assert readout(_with_model(SERVED), policy)["served_model"] == SERVED
+    assert gate.systemone_readout(_with_model(SERVED), policy, SERVED)["served_model"] == SERVED
+
+
+def test_served_model_is_recorded_without_an_expected_name(policy):
+    # No expected name configured: any string is recorded, not checked.
+    assert gate.systemone_readout(_with_model("some-other-server"), policy, "")["served_model"] == "some-other-server"
+
+
+@pytest.mark.parametrize("model", [None, 7, ["otel-decision"], {"name": "otel-decision"}, True], ids=["null", "int", "list", "object", "bool"])
+@pytest.mark.parametrize("expected", ["", SERVED], ids=["no-expected", "expected"])
+def test_a_non_string_model_raises(policy, model, expected):
+    with pytest.raises(AnsibleFilterError, match="model"):
+        gate.systemone_readout(_with_model(model), policy, expected)
+
+
+@pytest.mark.parametrize("model", ["OTel-2.5-Decison-26B-A4B", "otel-decision-2", "", "OTEL-DECISION"])
+def test_a_different_served_model_raises(policy, model):
+    with pytest.raises(AnsibleFilterError, match="model"):
+        gate.systemone_readout(_with_model(model), policy, SERVED)
+
+
+def test_a_missing_model_raises_when_a_name_is_expected(policy):
+    with pytest.raises(AnsibleFilterError, match="model"):
+        gate.systemone_readout(_without_model(), policy, SERVED)
+
+
+@pytest.mark.parametrize("expected", ["", None], ids=["empty", "none"])
+def test_a_missing_model_is_allowed_only_without_an_expected_name(policy, expected):
+    got = gate.systemone_readout(_without_model(), policy, expected)
+    assert got["served_model"] is None
+    assert got["raw"]["ACT"] == CONFIDENT_ACT["ACT"]
+
+
+def test_a_non_string_expected_name_raises(policy):
+    with pytest.raises(AnsibleFilterError, match="expected"):
+        gate.systemone_readout(_with_model(SERVED), policy, 7)
+
+
+def test_decide_accepts_a_readout_with_the_served_model(policy):
+    d = gate.decide(gate.systemone_readout(_with_model(SERVED), policy, SERVED), "ACT", policy, "2.5")
+    assert d["outcome"] == "ACT"
+
+
+def test_the_contract_requires_model_in_the_answer():
+    """Checked before the gate reads it: decision@2.5 makes "model" a required response field."""
+    from tests.schema.test_slot_contracts import _contract
+
+    rules = {r["path"]: r["rule"] for r in _contract("decision@2.5")["response"]}
+    assert rules["model"] == "required"

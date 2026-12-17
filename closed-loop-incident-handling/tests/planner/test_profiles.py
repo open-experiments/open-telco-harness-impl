@@ -15,6 +15,9 @@ import jsonschema
 import pytest
 import yaml
 
+# A full lowercase 40-hex commit: the only revision form the gate accepts.
+REV = "0123456789abcdef0123456789abcdef01234567"
+
 CLOSED_LOOP_ROOT = Path(__file__).resolve().parents[2]
 OFFLINE = CLOSED_LOOP_ROOT / "config" / "offline.yml"
 LIVE = CLOSED_LOOP_ROOT / "config" / "live.example.yml"
@@ -166,19 +169,25 @@ def test_both_profiles_load_with_the_runner_loader():
         environ={
             "CLOSED_LOOP_DECISION_ENDPOINT": "https://decision.example.invalid",
             "CLOSED_LOOP_DECISION_MODEL": "otel-decision",
-            "CLOSED_LOOP_DECISION_REVISION": "0123abcd",
+            "CLOSED_LOOP_DECISION_REVISION": REV,
         },
     )
     assert (live.label_source, live.agent_driver) == ("endpoint", "openai-compatible")
     assert live.decision_endpoint == "https://decision.example.invalid"
-    assert (live.decision_model, live.decision_revision, live.decision_generation) == ("otel-decision", "0123abcd", "2.0")
+    assert (live.decision_model, live.decision_revision, live.decision_generation) == ("otel-decision", REV, "2.0")
     assert dict(live.services) == dict(off.services)
 
 
 # ---------------------------------------------------------------- Decision generation and revision
 
 ENDPOINT = {"CLOSED_LOOP_DECISION_ENDPOINT": "https://decision.example.invalid"}
-PINNED = {"CLOSED_LOOP_DECISION_REVISION": "0123abcd"}
+PINNED = {"CLOSED_LOOP_DECISION_REVISION": REV}
+# Anything but a full lowercase 40-hex commit pins nothing (ME-02).
+UNPINNED = [
+    "main", "MAIN", "master", "HEAD", "latest", "unpinned", "dev", "stable", "v2", "v2.5.0",
+    "refs/heads/main", "origin/main", "HEAD~1", "0123abc", "0123abcd",
+    REV.upper(), REV[:-1], REV + "0", " " + REV + "x", "g" + REV[1:],
+]
 
 
 def _live(**env):
@@ -199,10 +208,10 @@ def test_decision_2_0_needs_the_model_name():
 
 
 def test_decision_2_5_needs_no_model_name():
-    prof = _live(CLOSED_LOOP_DECISION_GENERATION="2.5", CLOSED_LOOP_DECISION_REVISION="0123abcd")
+    prof = _live(CLOSED_LOOP_DECISION_GENERATION="2.5", CLOSED_LOOP_DECISION_REVISION=REV)
     ev = prof.job_extravars()
     assert ev["decision_generation"] == "2.5"
-    assert ev["decision_revision"] == "0123abcd"
+    assert ev["decision_revision"] == REV
     assert ev["decision_endpoint"] == "https://decision.example.invalid"
 
 
@@ -225,13 +234,13 @@ def test_revision_is_never_read_from_the_model_name():
     from runner.profile import ProfileError
 
     ev = _live(CLOSED_LOOP_DECISION_MODEL="otel-decision").job_extravars()
-    assert (ev["decision_model"], ev["decision_revision"]) == ("otel-decision", "0123abcd")
+    assert (ev["decision_model"], ev["decision_revision"]) == ("otel-decision", REV)
     with pytest.raises(ProfileError, match="CLOSED_LOOP_DECISION_REVISION"):
-        _live(CLOSED_LOOP_DECISION_MODEL="otel-decision" + "@" + "0123abcd")
+        _live(CLOSED_LOOP_DECISION_MODEL="otel-decision" + "@" + REV)
 
 
 @pytest.mark.parametrize("generation", ["2.0", "2.5"])
-@pytest.mark.parametrize("revision", [None, "", "   ", "main", "MAIN", "master", "HEAD", "latest", "unpinned"])
+@pytest.mark.parametrize("revision", [None, "", "   ", *UNPINNED])
 def test_endpoint_mode_refuses_to_start_without_a_pinned_revision(generation, revision):
     """Endpoint mode fails closed at load time: no revision, or a floating one, is an error."""
     from runner.profile import ProfileError, load_profile
@@ -243,9 +252,38 @@ def test_endpoint_mode_refuses_to_start_without_a_pinned_revision(generation, re
         load_profile(LIVE, environ=env)
 
 
-@pytest.mark.parametrize("revision", ["0123abcd", "0123456789abcdef0123456789abcdef01234567", "v2.5.0"])
+@pytest.mark.parametrize("revision", [REV, "fd49a220d1c69aa995dac1b749d944b9ec1005a7"])
 def test_endpoint_mode_accepts_a_pinned_revision(revision):
     assert _live(CLOSED_LOOP_DECISION_MODEL="otel-decision", CLOSED_LOOP_DECISION_REVISION=revision).decision_revision == revision
+
+
+def test_endpoint_mode_trims_a_pinned_revision():
+    assert _live(CLOSED_LOOP_DECISION_MODEL="otel-decision", CLOSED_LOOP_DECISION_REVISION=f"  {REV}\n").decision_revision == REV
+
+
+@pytest.mark.parametrize("value", UNPINNED + ["", None, 7, b"0" * 40])
+def test_valid_revision_rejects_anything_but_40_lowercase_hex(value):
+    from runner.profile import valid_revision
+
+    assert valid_revision(value) is False
+
+
+def test_valid_revision_accepts_40_lowercase_hex():
+    from runner.profile import REVISION_RE, valid_revision
+
+    assert valid_revision(REV) is True
+    assert REVISION_RE.pattern == "^[0-9a-f]{40}$"
+
+
+def test_the_revision_allowlist_lives_in_one_place():
+    """profile.py holds the pattern; the replay imports it and keeps no copy of its own."""
+    root = Path(__file__).resolve().parents[2]
+    replay = (root / "services" / "harness" / "replay.py").read_text(encoding="utf-8")
+    profile = (root / "services" / "runner" / "profile.py").read_text(encoding="utf-8")
+    assert "valid_revision" in replay
+    assert "[0-9a-f]{40}" not in replay and "FLOATING_REVISIONS" not in replay
+    assert "FLOATING_REVISIONS" not in profile
+    assert '"unpinned"' not in replay and '"unpinned"' not in profile
 
 
 def test_offline_profile_needs_no_revision():

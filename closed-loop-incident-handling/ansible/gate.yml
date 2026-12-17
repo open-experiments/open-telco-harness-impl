@@ -2,8 +2,9 @@
 # Gate job template. The agent recommends; this job decides.
 # Inputs are workflow extra vars set by the runner profile (AAP passes the same
 # as workflow extra vars). Tokens come from the environment only.
-# Publishes gate_decision, gate_outcome, label_mass, required_approver, and
-# gate_rejection with set_stats (per_host false), for the downstream nodes.
+# Publishes gate_decision, gate_outcome, label_mass, required_approver,
+# gate_rejection, and gate_served_model (the model name a Decision 2.5 answer
+# reported, else null) with set_stats (per_host false), for the downstream nodes.
 - name: Gate an action request
   hosts: localhost
   connection: local

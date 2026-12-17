@@ -201,11 +201,11 @@ def test_endpoint_profile_needs_env(tmp_path, monkeypatch):
         load_profile(path)
     monkeypatch.setenv("CLOSED_LOOP_DECISION_ENDPOINT", "https://decision.example.invalid")
     monkeypatch.setenv("CLOSED_LOOP_DECISION_MODEL", "otel-decision")
-    monkeypatch.setenv("CLOSED_LOOP_DECISION_REVISION", "0123456789abcdef")
+    monkeypatch.setenv("CLOSED_LOOP_DECISION_REVISION", "0123456789abcdef0123456789abcdef01234567")
     prof = load_profile(path)
     ev = prof.job_extravars()
     assert ev["label_source"] == "endpoint"
     assert ev["decision_endpoint"] == "https://decision.example.invalid"
     assert ev["decision_model"] == "otel-decision"
-    assert ev["decision_revision"] == "0123456789abcdef"
+    assert ev["decision_revision"] == "0123456789abcdef0123456789abcdef01234567"
     assert "CLOSED_LOOP_DECISION_TOKEN" not in json.dumps(ev)

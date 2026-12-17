@@ -295,6 +295,104 @@ def test_gate_systemone_malformed_is_stop(make_body, fake_decision, gate_vars, r
     assert res.artifacts["gate_rejection"]["reason"] == "Label response is malformed"
 
 
+def test_gate_records_the_served_model(fake_decision, gate_vars, run_playbook, sample_request):
+    """Decision 2.5: the served model name is checked against decision_model and published."""
+    fake_decision.body = decision_body("2.5", "ACT")
+    res = run_playbook("gate.yml", endpoint_vars(gate_vars, sample_request, fake_decision, "2.5"), envvars=DECISION_ENV)
+    assert res.rc == 0, res.stdout
+    assert res.artifacts["gate_outcome"] == "ACT"
+    assert res.artifacts["gate_served_model"] == "otel-decision"
+    assert res.artifacts["gate_decision"]["model_revision"] == DECISION_REVISION
+
+
+def test_gate_records_no_served_model_for_recorded_labels(inbox, gate_vars, run_playbook, sample_request, label_body):
+    """The offline replay (recorded Decision 2.0 labels) keeps its behaviour and records no served model."""
+    inbox.load(labels={sample_request["request_id"]: label_body("ACT")})
+    res = run_playbook("gate.yml", gate_vars(sample_request))
+    assert res.rc == 0, res.stdout
+    assert res.artifacts["gate_outcome"] == "ACT"
+    assert res.artifacts["gate_served_model"] is None
+
+
+def _systemone_with_model(model):
+    body = decision_body("2.5", "ACT")
+    if model is _MISSING:
+        del body["model"]
+    else:
+        body["model"] = model
+    return body
+
+
+_MISSING = object()
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["OTel-2.5-Decison-26B-A4B", 7, None, _MISSING],
+    ids=["other-name", "int", "null", "missing"],
+)
+def test_gate_stops_on_a_wrong_served_model(model, fake_decision, gate_vars, run_playbook, sample_request):
+    """A misrouted gateway (another served name, or none when one is expected) ends as a recorded STOP."""
+    fake_decision.body = _systemone_with_model(model)
+    res = run_playbook("gate.yml", endpoint_vars(gate_vars, sample_request, fake_decision, "2.5"), envvars=DECISION_ENV)
+    assert res.rc == 0, res.stdout
+    assert res.artifacts["gate_outcome"] == "STOP"
+    assert res.artifacts["gate_decision"] is None
+    assert res.artifacts["gate_rejection"]["reason"] == "Label response is malformed"
+    assert res.artifacts["gate_rejection"]["request_id"] == sample_request["request_id"]
+
+
+def test_gate_allows_a_missing_model_without_an_expected_name(fake_decision, gate_vars, run_playbook, sample_request):
+    """With no decision_model configured (2.5 needs none), a missing served name is allowed and recorded as null."""
+    fake_decision.body = _systemone_with_model(_MISSING)
+    ev = endpoint_vars(gate_vars, sample_request, fake_decision, "2.5", decision_model="")
+    res = run_playbook("gate.yml", ev, envvars=DECISION_ENV)
+    assert res.rc == 0, res.stdout
+    assert res.artifacts["gate_outcome"] == "ACT"
+    assert res.artifacts["gate_served_model"] is None
+
+
+def test_gate_records_any_served_model_without_an_expected_name(fake_decision, gate_vars, run_playbook, sample_request):
+    fake_decision.body = _systemone_with_model("OTel-2.5-Decison-26B-A4B")
+    ev = endpoint_vars(gate_vars, sample_request, fake_decision, "2.5", decision_model="")
+    res = run_playbook("gate.yml", ev, envvars=DECISION_ENV)
+    assert res.rc == 0, res.stdout
+    assert res.artifacts["gate_outcome"] == "ACT"
+    assert res.artifacts["gate_served_model"] == "OTel-2.5-Decison-26B-A4B"
+
+
+def test_gate_stops_when_decide_raises(fake_decision, gate_vars, run_playbook, sample_request, tmp_path):
+    """A filter exception from decide (here a 2.5 run whose policy has no confidence floor) is a recorded STOP."""
+    text = (ANSIBLE_DIR / POLICY_FILE).read_text(encoding="utf-8")
+    head, rest = text.split("  confidence_floor:\n", 1)
+    tail = "".join(line + "\n" for line in rest.splitlines()[3:])
+    policy = tmp_path / "policy-no-floor.yml"
+    policy.write_text(head + tail, encoding="utf-8")
+    assert "confidence_floor" not in yaml.safe_load(policy.read_text(encoding="utf-8"))["parameters"]
+    fake_decision.body = decision_body("2.5", "ACT")
+    ev = endpoint_vars(gate_vars, sample_request, fake_decision, "2.5", policy_file=str(policy))
+    res = run_playbook("gate.yml", ev, envvars=DECISION_ENV)
+    assert res.rc == 0, res.stdout
+    assert len(fake_decision.requests) == 1
+    assert res.artifacts["gate_outcome"] == "STOP"
+    assert res.artifacts["gate_decision"] is None
+    assert res.artifacts["gate_rejection"]["reason"] == "Label response is malformed"
+
+
+def test_every_raising_gate_filter_runs_inside_the_rescued_block():
+    """decide, systemone_readout and label_readout run only inside the block whose rescue records STOP."""
+    tasks = yaml.safe_load((ANSIBLE_DIR / "roles" / "gate" / "tasks" / "main.yml").read_text(encoding="utf-8"))
+    raising = ("closed_loop_gate.decide(", "closed_loop_gate.systemone_readout(", "closed_loop_gate.label_readout(")
+    rescued = [t for t in tasks if "block" in t and "rescue" in t and any(
+        f in json.dumps(t["block"]) for f in raising)]
+    assert len(rescued) == 1
+    inside = json.dumps(rescued[0]["block"])
+    assert all(f in inside for f in raising)
+    outside = json.dumps([t for t in tasks if t is not rescued[0]])
+    assert not any(f in outside for f in raising)
+    assert "gate_label_malformed" in json.dumps(rescued[0]["rescue"])
+
+
 def _policy_with(tmp_path, name, value_text):
     """A copy of the run policy with one parameter value replaced, written as YAML text."""
     text = (ANSIBLE_DIR / POLICY_FILE).read_text(encoding="utf-8")
@@ -332,7 +430,13 @@ def test_gate_stops_on_an_invalid_policy(name, value_text, inbox, gate_vars, run
     assert res.artifacts["gate_rejection"]["request_id"] == sample_request["request_id"]
 
 
-@pytest.mark.parametrize("revision", ["", "  ", "main", "Latest", "unpinned"])
+UNPINNED = [
+    "", "  ", "main", "Latest", "unpinned", "dev", "v2", "refs/heads/main", "HEAD~1", "0123abc",
+    DECISION_REVISION.upper(), DECISION_REVISION[:-1],
+]
+
+
+@pytest.mark.parametrize("revision", UNPINNED)
 @pytest.mark.parametrize("generation", GENERATIONS)
 def test_gate_stops_without_a_pinned_revision(generation, revision, fake_decision, gate_vars, run_playbook, sample_request):
     """Endpoint mode fails closed without a pinned revision, and never calls the Decision slot."""
@@ -345,6 +449,15 @@ def test_gate_stops_without_a_pinned_revision(generation, revision, fake_decisio
     assert res.artifacts["gate_decision"] is None
     assert res.artifacts["gate_rejection"]["reason"].startswith("Endpoint mode needs a pinned decision_revision")
     assert res.artifacts["gate_rejection"]["request_id"] == sample_request["request_id"]
+
+
+def test_gate_revision_pattern_is_the_profile_allowlist():
+    """The role's revision test and services/runner/profile.py use one pattern."""
+    from runner.profile import REVISION_RE
+
+    tasks = (ANSIBLE_DIR / "roles" / "gate" / "tasks" / "main.yml").read_text(encoding="utf-8")
+    assert f"is match('{REVISION_RE.pattern}')" in tasks
+    assert "'unpinned'" not in tasks
 
 
 def test_gate_stops_a_skip_table_request_without_a_pinned_revision(fake_decision, gate_vars, run_playbook, sample_request):

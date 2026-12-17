@@ -167,20 +167,49 @@ def systemone_confidence(probs):
     return min(1.0, max(0.0, (n * max(probs) - 1) / (n - 1)))
 
 
-def systemone_readout(body, policy):
+def _served_model(body, expected_model):
+    """The served ``model`` of a systemone body, checked against the expected name.
+
+    A ``model`` key, when present, must be a str. With a non-empty
+    ``expected_model`` the key is required and must equal it. A missing key is
+    allowed only when no name is expected, and reads as None.
+    """
+    if expected_model is None:
+        expected_model = ""
+    if not isinstance(expected_model, str):
+        raise AnsibleFilterError("expected served model name must be a string")
+    expected_model = expected_model.strip()
+    if "model" not in body:
+        if expected_model:
+            raise AnsibleFilterError(f"systemone response has no model; expected {expected_model!r}")
+        return None
+    served = body["model"]
+    if not isinstance(served, str):
+        raise AnsibleFilterError("systemone response model is not a string")
+    if expected_model and served != expected_model:
+        raise AnsibleFilterError(f"systemone response model {served!r} is not the expected {expected_model!r}")
+    return served
+
+
+def systemone_readout(body, policy, expected_model=""):
     """Gate probabilities and confidence from a Decision 2.5 ``/v1/systemone`` body.
 
-    Returns ``{"raw": probabilities, "mass": their sum, "confidence": c}``.
+    Returns ``{"raw": probabilities, "mass": their sum, "confidence": c,
+    "served_model": the body's model or None}``.
     Raises AnsibleFilterError, which the playbook maps to a fail-closed STOP,
     unless the body answers exactly the gate question with type ``choice``,
     probabilities keyed by the five gate labels, each a finite number in 0..1
     (a bool is rejected), summing to 1 within the policy's
     ``probability_sum_tolerance``, a ``choice`` that is a most probable
     label, and a confidence equal to (N * pmax - 1) / (N - 1) within 1e-3.
+    It also raises when ``model`` is present but not a string, or when
+    ``expected_model`` is set and ``model`` is missing or differs from it, so
+    a misrouted gateway does not go unnoticed.
     """
     tolerance = _param(policy, "probability_sum_tolerance")
     if not isinstance(body, dict):
         raise AnsibleFilterError("systemone response is not an object")
+    served_model = _served_model(body, expected_model)
     answers = body.get("answers")
     if not isinstance(answers, dict) or set(answers) != {SYSTEMONE_QUESTION}:
         raise AnsibleFilterError("systemone response must answer exactly the gate question")
@@ -204,7 +233,7 @@ def systemone_readout(body, policy):
         raise AnsibleFilterError("systemone confidence is not a number between 0 and 1")
     if not abs(confidence - systemone_confidence(list(raw.values()))) <= CONFIDENCE_TOLERANCE:
         raise AnsibleFilterError("systemone confidence does not match its probabilities")
-    return {"raw": raw, "mass": mass, "confidence": float(confidence)}
+    return {"raw": raw, "mass": mass, "confidence": float(confidence), "served_model": served_model}
 
 
 def effective_ceiling(risk_class, use_case, stage_register, policy):

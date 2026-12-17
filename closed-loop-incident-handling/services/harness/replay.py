@@ -45,6 +45,7 @@ from harness import metrics
 from harness import report as report_mod
 from harness.checks import CHECKS, ZERO_TOLERANCE, evaluate
 from harness.loop import TRIGGER_TIMEOUT_S, play_tape, stack_from_profile, wait_healthy
+from runner.profile import valid_revision
 
 CLOSED_LOOP_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TAPES = ("tapes/seeds/*.yaml", "tapes/generated/*.yaml")
@@ -117,8 +118,10 @@ def run_info(profile: dict, stack) -> dict:
         # The revision has its own variable, never parsed from the model name.
         # Endpoint mode never runs unpinned (the profile loader refuses it too).
         revision = os.environ.get("CLOSED_LOOP_DECISION_REVISION", "").strip()
-        if not revision or revision.lower() in ("main", "master", "head", "latest", "unpinned"):
-            raise ValueError("endpoint mode needs a pinned CLOSED_LOOP_DECISION_REVISION")
+        if not valid_revision(revision):
+            raise ValueError(
+                "endpoint mode needs a pinned CLOSED_LOOP_DECISION_REVISION (a full 40-character lowercase commit hash)"
+            )
     core = None
     if not getattr(stack, "local", True):
         # Compose: the jobs run in the runner's image, so ask the runner.
