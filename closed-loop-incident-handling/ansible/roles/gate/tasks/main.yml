@@ -7,9 +7,40 @@
   ansible.builtin.set_fact:
     gate_schema: "{{ lookup('ansible.builtin.file', gate_schema_path) | from_json }}"
     gate_policy: "{{ lookup('ansible.builtin.file', gate_policy_path) | from_yaml }}"
+    gate_policy_schema: "{{ lookup('ansible.builtin.file', gate_policy_schema_file) | from_json }}"
     gate_request: "{{ action_request | default(none) }}"
   vars:
     gate_policy_path: "{{ policy_file if (policy_file is abs) else (playbook_dir ~ '/' ~ policy_file) }}"
+    # schemas/ sits next to vendor/ in the project, the services image, and the EE.
+    gate_policy_schema_file: >-
+      {{ gate_policy_schema_path
+         | default((gate_schema_path | dirname) ~ '/../schemas/policy.schema.json', true) }}
+
+# A misconfigured policy must never fail open: it is checked against
+# schemas/policy.schema.json, then every parameter must be a finite number in
+# 0..1 (jsonschema lets NaN through minimum and maximum). Either failure ends
+# every request as a fail-closed STOP before the skip table.
+
+- name: Validate the policy against policy.schema.json
+  ansible.utils.validate:
+    data: "{{ gate_policy }}"
+    criteria: "{{ gate_policy_schema }}"
+    engine: ansible.utils.jsonschema
+  vars:
+    ansible_validate_jsonschema_draft: "2020-12"
+  register: gate_policy_check
+  ignore_errors: true
+
+- name: Check that every policy parameter is a finite number in 0..1
+  when: gate_policy_check is succeeded
+  block:
+    - name: Read the policy parameters
+      ansible.builtin.set_fact:
+        gate_policy_parameters: "{{ gate_policy | telco_blueprints.closed_loop_gate.policy_parameters }}"
+  rescue:
+    - name: Flag a policy parameter that is not a finite number in 0..1
+      ansible.builtin.set_fact:
+        gate_policy_invalid: true
 
 - name: Validate the action request against the decision gate schema
   ansible.utils.validate:
@@ -36,6 +67,15 @@
     (gate_request is mapping)
     and ((gate_request.request_id | default('')) is string)
     and ((gate_request.request_id | default('') | regex_search('^[A-Za-z0-9._:-]{1,128}$')) is not none)
+
+- name: Stop every request when the policy is invalid
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    gate_reject_reason: >-
+      {{ 'Gate policy failed validation against policy.schema.json'
+         if (gate_policy_check is failed) else
+         'Gate policy failed validation: a parameter is not a finite number in 0..1' }}
+  when: (gate_policy_check is failed) or (gate_policy_invalid | default(false) | bool)
 
 - name: Reject a request that is not a schema-valid action request
   ansible.builtin.include_tasks: reject.yml

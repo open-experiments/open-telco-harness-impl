@@ -25,6 +25,12 @@ argument_specs:
       gate_schema_path:
         type: str
         description: Path to the vendored decision gate schema.
+      gate_policy_schema_path:
+        type: str
+        required: false
+        description:
+          - Path to policy.schema.json. Defaults to schemas/policy.schema.json
+            next to the directory of gate_schema_path.
       stage_register:
         type: dict
         default: {}

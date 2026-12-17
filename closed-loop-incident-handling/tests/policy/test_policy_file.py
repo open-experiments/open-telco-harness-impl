@@ -74,3 +74,33 @@ def test_ceilings_and_approvers(policy):
     assert policy["class_ceilings"]["write_high"] == "REVIEW"
     assert policy["stage_ceilings"] == {"shadow": "LOOK", "assist": "NOTIFY", "recommend": "REVIEW", "act": "ACT"}
     assert policy["approvers"]["write_high"] == "approver"
+
+
+@pytest.mark.parametrize("value", [1.5, -0.1, "0.5", True], ids=["above-one", "negative", "string", "bool"])
+@pytest.mark.parametrize("name", sorted(RUN_VALUES))
+def test_schema_rejects_an_out_of_range_parameter(policy, name, value):
+    v = schema_validator(CLOSED_LOOP_ROOT / "schemas" / "policy.schema.json")
+    broken = copy.deepcopy(policy)
+    broken["parameters"][name]["value"] = value
+    assert list(v.iter_errors(broken)), name
+
+
+def test_schema_alone_lets_nan_through(policy):
+    """Why the gate also checks finiteness: jsonschema passes NaN through minimum and maximum."""
+    v = schema_validator(CLOSED_LOOP_ROOT / "schemas" / "policy.schema.json")
+    broken = copy.deepcopy(policy)
+    broken["parameters"]["confidence_floor"]["value"] = float("nan")
+    assert list(v.iter_errors(broken)) == []
+
+
+def test_the_gate_role_validates_the_policy():
+    """The role checks the loaded policy against the schema, then for finite 0..1 parameters."""
+    tasks = (CLOSED_LOOP_ROOT / "ansible" / "roles" / "gate" / "tasks" / "main.yml").read_text(encoding="utf-8")
+    load = tasks.index("from_yaml")
+    check = tasks.index("data: \"{{ gate_policy }}\"")
+    assert "policy.schema.json" in tasks[load:check]
+    finite = tasks.index("closed_loop_gate.policy_parameters")
+    reject = tasks.index("Gate policy failed validation")
+    assert load < check < finite < reject
+    # The policy is refused before the skip table and any Decision call.
+    assert reject < tasks.index("effective_ceiling")

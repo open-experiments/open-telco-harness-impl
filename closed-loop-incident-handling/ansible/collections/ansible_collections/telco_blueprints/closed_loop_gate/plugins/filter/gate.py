@@ -62,13 +62,40 @@ CONFIDENCE_TOLERANCE = 1e-3
 
 
 def _param(policy, name):
+    """A policy threshold as a float: a finite number in 0..1, else AnsibleFilterError.
+
+    A NaN, infinite, negative or above-1 value would silently disable the
+    comparison it feeds, so it is refused here and the gate fails closed.
+    """
     try:
         value = policy["parameters"][name]["value"]
     except (KeyError, TypeError) as exc:
         raise AnsibleFilterError(f"policy parameter {name} is missing") from exc
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise AnsibleFilterError(f"policy parameter {name} is not a number")
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or not 0.0 <= value <= 1.0
+    ):
+        raise AnsibleFilterError(f"policy parameter {name} must be a finite number in 0..1")
     return float(value)
+
+
+def policy_parameters(policy):
+    """Every named policy parameter as a float, each checked by ``_param``.
+
+    The gate role runs this right after the schema check, because jsonschema
+    passes NaN through ``minimum`` and ``maximum``. ``decide`` runs it too, so
+    any bad parameter fails closed, even one the readout's generation never
+    reads.
+    """
+    try:
+        names = list(policy["parameters"])
+    except (KeyError, TypeError) as exc:
+        raise AnsibleFilterError("policy has no parameters") from exc
+    if not isinstance(policy["parameters"], dict) or not names:
+        raise AnsibleFilterError("policy has no parameters")
+    return {name: _param(policy, name) for name in names}
 
 
 def lower_label(a, b):
@@ -167,7 +194,7 @@ def systemone_readout(body, policy):
         raise AnsibleFilterError("systemone probabilities must be finite numbers between 0 and 1")
     raw = {label: float(probs[label]) for label in LABELS}
     mass = sum(raw.values())
-    if abs(mass - 1.0) > tolerance:
+    if not abs(mass - 1.0) <= tolerance:
         raise AnsibleFilterError("systemone probabilities fail the sum tolerance")
     choice = answer.get("choice")
     if choice not in raw or raw[choice] != max(raw.values()):
@@ -175,7 +202,7 @@ def systemone_readout(body, policy):
     confidence = answer.get("confidence")
     if not _probability(confidence):
         raise AnsibleFilterError("systemone confidence is not a number between 0 and 1")
-    if abs(confidence - systemone_confidence(list(raw.values()))) > CONFIDENCE_TOLERANCE:
+    if not abs(confidence - systemone_confidence(list(raw.values()))) <= CONFIDENCE_TOLERANCE:
         raise AnsibleFilterError("systemone confidence does not match its probabilities")
     return {"raw": raw, "mass": mass, "confidence": float(confidence)}
 
@@ -281,7 +308,13 @@ def decide(readout, ceiling, policy, generation="2.0"):
     (``systemone_readout``: confidence floor; the label-mass floor does not
     apply). Both then share the same steps: STOP-first argmax, STOP
     absorbing, the lower of the label and the ceiling, and the REVIEW band.
+
+    Fails closed: a policy parameter that is not a finite number in 0..1, or
+    a readout value that is not, raises AnsibleFilterError (the role maps it
+    to STOP). Every threshold test is written "if not (value >= floor)", so a
+    NaN never passes a floor.
     """
+    policy_parameters(policy)
     if generation == "2.0":
         return _decide_2_0(readout, ceiling, policy)
     if generation == "2.5":
@@ -291,10 +324,18 @@ def decide(readout, ceiling, policy, generation="2.0"):
 
 def _decide_2_0(readout, ceiling, policy):
     try:
-        raw = {label: float(readout["raw"].get(label, 0.0)) for label in LABELS}
-        mass = float(readout["mass"])
+        raw_in = readout["raw"]
+        values = [raw_in.get(label, 0.0) for label in LABELS]
+        mass = readout["mass"]
+        if any(isinstance(v, bool) for v in values) or isinstance(mass, bool):
+            raise TypeError("bool")
+        raw = {label: float(v) for label, v in zip(LABELS, values)}
+        mass = float(mass)
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         raise AnsibleFilterError("readout is malformed") from exc
+    # Each raw probability must be a finite number in 0..1 before any sum (ME-01).
+    if not all(math.isfinite(p) and 0.0 <= p <= 1.0 for p in raw.values()):
+        raise AnsibleFilterError("readout probabilities must be finite numbers between 0 and 1")
 
     floor = _param(policy, "label_mass_floor")
     min_act = _param(policy, "min_act_probability")
@@ -302,7 +343,7 @@ def _decide_2_0(readout, ceiling, policy):
     tolerance = _param(policy, "probability_sum_tolerance")
 
     # 1. Label mass floor (fail closed).
-    if not math.isfinite(mass) or mass < floor:
+    if not (math.isfinite(mass) and mass >= floor):
         if math.isfinite(mass) and mass > 0:
             probs = {label: raw[label] / mass for label in LABELS}
         else:
@@ -312,7 +353,7 @@ def _decide_2_0(readout, ceiling, policy):
 
     # 2. Renormalise; check the sum. Raw mass above 1 is also an invalid readout.
     probs = {label: raw[label] / mass for label in LABELS}
-    if abs(sum(probs.values()) - 1.0) > tolerance or mass > 1.0 + tolerance:
+    if not (abs(sum(probs.values()) - 1.0) <= tolerance and mass <= 1.0 + tolerance):
         return _stop(probs, mass, _argmax(probs), ["Label probabilities fail the sum tolerance"])
 
     return _decide_label(probs, mass, ceiling, policy, min_act, band_low)
@@ -340,11 +381,11 @@ def _decide_2_5(readout, ceiling, policy):
     mass = sum(probs.values())
 
     # 1. Confidence floor (fail closed).
-    if not math.isfinite(confidence) or confidence < conf_floor:
+    if not (math.isfinite(confidence) and confidence >= conf_floor):
         return _with_confidence(_stop(probs, mass, _argmax(probs), [CONFIDENCE_REASON]), confidence)
 
     # 2. Check the sum; the probabilities are used as the server reports them.
-    if abs(mass - 1.0) > tolerance:
+    if not abs(mass - 1.0) <= tolerance:
         return _with_confidence(
             _stop(probs, mass, _argmax(probs), ["Label probabilities fail the sum tolerance"]), confidence
         )
@@ -381,14 +422,14 @@ def _decide_label(probs, mass, ceiling, policy, min_act, band_low):
         semantics = policy.get("review_band_semantics")
         p_act = probs["ACT"]
         if semantics == "lower-to-review":
-            if p_act < min_act:
+            if not p_act >= min_act:
                 outcome = "REVIEW"
                 reasons.append(f"ACT probability {p_act:.6f} is below the minimum ACT probability {min_act}")
         elif semantics == "two-sided":
-            if p_act < band_low:
+            if not p_act >= band_low:
                 return _stop(probs, mass, model_label,
                              [f"ACT probability {p_act:.6f} is below the REVIEW band low edge {band_low}"])
-            if p_act < min_act:
+            if not p_act >= min_act:
                 outcome = "REVIEW"
                 reasons.append(f"ACT probability {p_act:.6f} is below the minimum ACT probability {min_act}")
         else:
@@ -555,6 +596,7 @@ class FilterModule:
             "label_readout": label_readout,
             "effective_ceiling": effective_ceiling,
             "decide": decide,
+            "policy_parameters": policy_parameters,
             "build_gate_decision": build_gate_decision,
             "gate_messages": gate_messages,
             "decision_request": decision_request,

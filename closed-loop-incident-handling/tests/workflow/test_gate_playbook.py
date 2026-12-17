@@ -18,6 +18,7 @@ from wf_support import (
     DECISION_REVISION,
     GATE_SCHEMA,
     LABEL_PROBS,
+    POLICY_FILE,
     chat_from_probs,
     systemone_from_probs,
 )
@@ -292,6 +293,43 @@ def test_gate_systemone_malformed_is_stop(make_body, fake_decision, gate_vars, r
     assert res.artifacts["gate_outcome"] == "STOP"
     assert res.artifacts["gate_decision"] is None
     assert res.artifacts["gate_rejection"]["reason"] == "Label response is malformed"
+
+
+def _policy_with(tmp_path, name, value_text):
+    """A copy of the run policy with one parameter value replaced, written as YAML text."""
+    text = (ANSIBLE_DIR / POLICY_FILE).read_text(encoding="utf-8")
+    head, rest = text.split(f"  {name}:\n", 1)
+    line, tail = rest.split("\n", 1)
+    assert line.strip().startswith("value:"), line
+    path = tmp_path / "policy.yml"
+    path.write_text(f"{head}  {name}:\n    value: {value_text}\n{tail}", encoding="utf-8")
+    return str(path)
+
+
+@pytest.mark.parametrize(
+    "name, value_text",
+    [
+        ("min_act_probability", "1.5"),
+        ("confidence_floor", "-0.1"),
+        ("confidence_floor", ".nan"),
+        ("probability_sum_tolerance", ".nan"),
+        ("label_mass_floor", ".inf"),
+    ],
+    ids=["above-one", "negative", "nan-floor", "nan-tolerance", "inf-floor"],
+)
+def test_gate_stops_on_an_invalid_policy(name, value_text, inbox, gate_vars, run_playbook, sample_request, tmp_path):
+    """A misconfigured policy ends every request as a recorded STOP, never ACT.
+
+    Either check may catch a NaN (the schema check sees it after templating,
+    the parameter check in plain Python), so only the common prefix is pinned.
+    """
+    inbox.load(labels={sample_request["request_id"]: chat_from_probs({"ACT": 0.951229, "REVIEW": 0.048})})
+    res = run_playbook("gate.yml", gate_vars(sample_request, policy_file=_policy_with(tmp_path, name, value_text)))
+    assert res.rc == 0, res.stdout
+    assert res.artifacts["gate_outcome"] == "STOP"
+    assert res.artifacts["gate_decision"] is None
+    assert res.artifacts["gate_rejection"]["reason"].startswith("Gate policy failed validation")
+    assert res.artifacts["gate_rejection"]["request_id"] == sample_request["request_id"]
 
 
 @pytest.mark.parametrize("revision", ["", "  ", "main", "Latest", "unpinned"])
