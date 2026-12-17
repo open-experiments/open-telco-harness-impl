@@ -13,8 +13,8 @@ File: slot-contracts.yaml
 Description: Request and response contract of each OTel slot, keyed by slot and generation
 Source repository: https://github.com/open-experiments/open-telco-harness
 Source path: data/serving/slot-contracts.yaml
-Source commit: bb20ad9e722505f03be09f5c79ea947faefaefe9
-sha256: bebc9abe22a51e30ac5a647682d59dcd88ea50a7d34c606952a59a416203d962
+Source commit: dba0c14a023925821595b83a0a663269bba2170b
+sha256: 2f1015e7c9c38ab6933d77903815a05145605072902f414cfcbcb68a347b5771
 Licence: Apache-2.0 (same as the source repository's code)
 
 File: slot-contracts.schema.json

@@ -458,7 +458,7 @@ contracts:
       - about: serving
         note: "Serve with strands-decider serve <repo> --revision <sha> --model-name otel-decision. It binds to 127.0.0.1 and has no authentication of its own, so the gateway in front of it adds authentication and a request-count limit."
       - about: memory
-        note: "About 52 GB in bf16 on one GPU, so the regional 96 GB and core setups hold it and the 48 GB setups cannot. The Decision 2.5 card says it can't be split across GPUs; the strands-decider v0.4.0 docs say `--device-map auto` serves the 26B-A4B on four 48 GB L40S GPUs (16 to 21 GB on each); this project has tested neither. The same docs say `--device-map` is only supported for v1 model checkpoints, and the Decision 2.5 repository's assets name it a v2 checkpoint (strands-decider-v2-26B-A4B), so the four-GPU split likely does not apply."
+        note: "About 52 GB in bf16 on one GPU, so the regional 96 GB and core setups hold it and the 48 GB setups cannot. Its strands-decider base card says it needs about 52 GB in bf16 on one 80 GB GPU and can't be split across GPUs; the strands-decider v0.4.0 docs say `--device-map auto` serves the 26B-A4B on four 48 GB L40S GPUs (16 to 21 GB on each); this project has tested neither. The same docs say `--device-map` is only supported for v1 model checkpoints, and the Decision 2.5 repository's assets name it a v2 checkpoint (strands-decider-v2-26B-A4B), so the four-GPU split likely does not apply."
       - about: readout
         note: "Each answer gives probabilities over the request's options, in request order, rounded to 4 places; choice is the most probable option, and ties go to the first in request order. confidence = (N x pmax - 1) / (N - 1), clamped to 0..1, for N options."
       - about: errors
