@@ -134,6 +134,17 @@ def test_bgp_soft_reset_moves_the_neighbor_to_established_and_logs_the_write(c, 
     assert [(e["op"], e["target"], e["effect"], e["actor_token_kind"]) for e in log] == [("bgp_soft_reset", "pe7", "applied", "write")]
 
 
+def test_bgp_soft_reset_makes_an_accepted_zero_neighbor_accept_its_prefixes(c, bearer):
+    fixtures = devices()
+    fixtures["pe7"]["bgp"]["neighbors"][NEIGHBOR].update(state="Established", prefixes_received=1200,
+                                                         prefixes_accepted=0, capabilities=["route-refresh"])
+    c.post("/admin/load", json={"devices": fixtures}, headers=bearer("admin"))
+    assert "1200 (0 accepted)" in show(c, bearer, "pe7", "show bgp summary").json()["output"]
+    assert manage(c, bearer, "pe7", "bgp_soft_reset", {"neighbor": NEIGHBOR}).status_code == 200
+    neighbor = state(c, bearer, "pe7")["bgp"]["neighbors"][NEIGHBOR]
+    assert (neighbor["state"], neighbor["prefixes_accepted"]) == ("Established", 1200)
+
+
 def test_bgp_soft_reset_needs_a_known_neighbor(c, bearer):
     load(c, bearer)
     assert manage(c, bearer, "pe7", "bgp_soft_reset", {}).status_code == 400

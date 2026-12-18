@@ -17,6 +17,8 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: lossOfSignal
     specificProblem: Link down on eth1 toward r14
+    specificProblemCode: link-down
+    counterDeltas: []
     alarmedObject: {id: r13, '@referredType': Resource}
     alarmRaisedTime: '2026-11-11T09:52:00Z'
   tickets: []

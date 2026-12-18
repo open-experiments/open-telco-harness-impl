@@ -16,6 +16,10 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: transmissionError
     specificProblem: BFD session down on eth1
+    specificProblemCode: bfd-session-down
+    counterDeltas:
+    - {name: in-crc-errors, delta: 1240, window: PT1M, interface: eth1}
+    - {name: bfd-flaps, delta: 7, window: PT15M, interface: eth1}
     alarmedObject: {id: ce-0101, '@referredType': Resource}
     alarmRaisedTime: '2026-11-10T13:52:00Z'
   - id: alm-4825
@@ -23,6 +27,10 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: transmissionError
     specificProblem: BFD session down on eth1
+    specificProblemCode: bfd-session-down
+    counterDeltas:
+    - {name: in-crc-errors, delta: 1190, window: PT1M, interface: eth1}
+    - {name: bfd-flaps, delta: 6, window: PT15M, interface: eth1}
     alarmedObject: {id: ce-0102, '@referredType': Resource}
     alarmRaisedTime: '2026-11-10T13:52:00Z'
   - id: alm-4826
@@ -30,6 +38,10 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: transmissionError
     specificProblem: BFD session down on eth1
+    specificProblemCode: bfd-session-down
+    counterDeltas:
+    - {name: in-crc-errors, delta: 1300, window: PT1M, interface: eth1}
+    - {name: bfd-flaps, delta: 7, window: PT15M, interface: eth1}
     alarmedObject: {id: ce-0103, '@referredType': Resource}
     alarmRaisedTime: '2026-11-10T13:52:00Z'
   tickets: []

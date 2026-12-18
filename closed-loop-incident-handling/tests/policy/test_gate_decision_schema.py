@@ -101,10 +101,10 @@ def test_property_grid_every_class_and_stage(request_doc, policy, gate_validator
     assert count > 3000
 
 
-def test_gate_messages_match_the_card_and_are_stable(request_doc):
+def test_gate_messages_match_the_card_and_are_stable(state_doc):
     q = "Should the proposed step run now?"
-    first = gate.gate_messages(request_doc, q)
-    second = gate.gate_messages(copy.deepcopy(request_doc), q)
+    first = gate.gate_messages(state_doc, q)
+    second = gate.gate_messages(copy.deepcopy(state_doc), q)
     assert first == second
     assert first[0] == {"role": "system", "content": SYSTEM}
     user = first[1]
@@ -115,26 +115,33 @@ def test_gate_messages_match_the_card_and_are_stable(request_doc):
     )
 
 
-def test_decision_request_follows_the_card_readout(request_doc):
+def test_decision_request_follows_the_card_readout(state_doc):
     q = "Should the proposed step run now?"
-    body = gate.decision_request(request_doc, q, "otel-decision")
+    body = gate.decision_request(state_doc, q, "otel-decision")
     assert body["model"] == "otel-decision"
     assert body["temperature"] == 0 and body["max_tokens"] == 1
     assert body["logprobs"] is True and body["top_logprobs"] == 64
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
-    assert body["messages"] == gate.gate_messages(request_doc, q)
+    assert body["messages"] == gate.gate_messages(state_doc, q)
 
 
-def test_state_text_ignores_key_order_and_untrusted_fields(request_doc):
+def test_state_text_ignores_key_order(state_doc):
     q = "Should the proposed step run now?"
-    reordered = dict(reversed(list(request_doc.items())))
-    reordered["evidence_bundle"] = dict(reversed(list(request_doc["evidence_bundle"].items())))
-    reordered["advisory_label"] = "ACT"
-    assert gate.gate_messages(reordered, q) == gate.gate_messages(request_doc, q)
-    assert "advisory_label" not in gate.gate_messages(request_doc, q)[1]["content"]
+    reordered = dict(reversed(list(state_doc.items())))
+    reordered["parameters"] = dict(reversed(list(state_doc["parameters"].items())))
+    assert gate.gate_messages(reordered, q) == gate.gate_messages(state_doc, q)
 
 
-def test_state_text_is_identical_across_questions(request_doc):
-    a = gate.gate_messages(request_doc, "Q1?")[1]["content"].split("\nQuestion:")[0]
-    b = gate.gate_messages(request_doc, "Q2?")[1]["content"].split("\nQuestion:")[0]
+def test_state_text_holds_no_agent_fields(request_doc, state_doc):
+    """The State is typed facts from the gate's reads: no prose, summary or advisory label."""
+    text = gate.gate_messages(state_doc, "Q?")[1]["content"]
+    for absent in ("observed", "summary", "advisory_label", "conclusion_strength", "evidence_bundle",
+                   "proposed_step", request_doc["evidence_bundle"]["observed"][0],
+                   request_doc["proposed_step"]["summary"]):
+        assert absent not in text, absent
+
+
+def test_state_text_is_identical_across_questions(state_doc):
+    a = gate.gate_messages(state_doc, "Q1?")[1]["content"].split("\nQuestion:")[0]
+    b = gate.gate_messages(state_doc, "Q2?")[1]["content"].split("\nQuestion:")[0]
     assert a == b

@@ -21,6 +21,8 @@ fixtures:
     alarmType: equipmentAlarm
     probableCause: equipmentMalfunction
     specificProblem: Forwarding errors on line card 1
+    specificProblemCode: linecard-forwarding-errors
+    counterDeltas: [{name: forwarding-drop-pct, delta: '{drops}', window: PT15M}]
     alarmedObject: {id: '{device}', '@referredType': Resource}
     alarmRaisedTime: '{raised_time}'
   kpis:

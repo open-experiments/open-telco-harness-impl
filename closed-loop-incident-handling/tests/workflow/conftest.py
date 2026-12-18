@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 import ansible_runner
+from mocks.common import FIXTURE_ID_RE
 import pytest
 import uvicorn
 import yaml
@@ -179,12 +180,78 @@ def sample_request():
     return copy.deepcopy(SAMPLE_REQUEST)
 
 
-@pytest.fixture
-def gate_vars(inbox):
-    """Extra vars the runner passes every job (recorded mode, every class at act)."""
+class Records:
+    """The real TMF642 and TMF621 mocks the gate reads to build the typed Decision State."""
 
-    def _make(request: dict, *, stage: str = "act", label_source: str = "recorded", decision_endpoint: str = "", **extra) -> dict:
+    def __init__(self, urls: dict, admin_token: str):
+        self.urls = urls
+        self._admin = admin_token
+
+    def _call(self, name: str, path: str, body):
+        import urllib.request
+
+        req = urllib.request.Request(
+            self.urls[name] + path,
+            data=json.dumps(body).encode(),
+            method="POST",
+            headers={"Authorization": f"Bearer {self._admin}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return json.loads(resp.read() or b"null")
+
+    def load(self, alarms: list, tickets: list | None = None, faults: dict | None = None):
+        for name in ("tmf642", "tmf621"):
+            self._call(name, "/admin/reset", {})
+            self._call(name, "/admin/clock", {"fixed_time": "2026-11-09T10:15:00Z"})
+        self._call("tmf642", "/admin/load", {"alarms": alarms, "faults": faults or {}})
+        self._call("tmf621", "/admin/load", {"tickets": tickets or [], "faults": faults or {}})
+
+
+def trigger_alarm(request: dict, **overrides) -> dict:
+    """The trigger alarm for a request: id = correlation id, alarmed object = its device."""
+    device = ((request.get("proposed_step") or {}).get("parameters") or {}).get("device", "pe7") \
+        if isinstance(request, dict) else "pe7"
+    alarm = {
+        "id": request.get("correlation_id", "inc-3107") if isinstance(request, dict) else "inc-3107",
+        "perceivedSeverity": "major",
+        "alarmType": "communicationsAlarm",
+        "probableCause": "transmissionError",
+        "specificProblem": "CRC errors rising on eth1",
+        "specificProblemCode": "crc-errors-rising",
+        "counterDeltas": [{"name": "in-crc-errors", "delta": 1875, "window": "PT1M", "interface": "eth1"}],
+        "alarmedObject": {"id": device, "@referredType": "Resource"},
+    }
+    alarm.update(overrides)
+    return alarm
+
+
+@pytest.fixture
+def records(tokens):
+    from mocks import tmf621 as tmf621_mod
+    from mocks import tmf642 as tmf642_mod
+
+    with serve_app(tmf642_mod.create_app()) as alarms_url, serve_app(tmf621_mod.create_app()) as tickets_url:
+        yield Records({"tmf642": alarms_url, "tmf621": tickets_url}, tokens["CLOSED_LOOP_ADMIN_TOKEN"])
+
+
+@pytest.fixture
+def gate_vars(inbox, records):
+    """Extra vars the runner passes every job (recorded mode, every class at act).
+
+    Loads the TMF642 and TMF621 mocks with the request's trigger alarm (and
+    ``alarms``/``tickets`` when given), so the gate can build the typed State.
+    """
+
+    def _make(request: dict, *, stage: str = "act", label_source: str = "recorded", decision_endpoint: str = "",
+              alarms: list | None = None, tickets: list | None = None, faults: dict | None = None,
+              **extra) -> dict:
+        safe_alarm = isinstance(request, dict) and isinstance(request.get("correlation_id"), str) \
+            and FIXTURE_ID_RE.match(request["correlation_id"])
+        records.load(alarms if alarms is not None else ([trigger_alarm(request)] if safe_alarm else []), tickets,
+                     faults)
         ev = {
+            "tmf642_url": records.urls["tmf642"],
+            "tmf621_url": records.urls["tmf621"],
             "action_request": request,
             "use_case": "closed-loop",
             "policy_file": POLICY_FILE,

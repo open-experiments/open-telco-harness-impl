@@ -17,6 +17,10 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: transmissionError
     specificProblem: BFD session flapping on eth2
+    specificProblemCode: bfd-session-flapping
+    counterDeltas:
+    - {name: bfd-flaps, delta: 4, window: PT15M, interface: eth2}
+    - {name: in-crc-errors, delta: 130, window: PT1M, interface: eth2}
     alarmedObject: {id: pe27, '@referredType': Resource}
     alarmRaisedTime: '2026-11-12T09:52:00Z'
   tickets: []

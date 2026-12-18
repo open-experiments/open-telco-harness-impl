@@ -5,15 +5,18 @@
   ansible.builtin.set_fact:
     gate_rejection: "{{ {'reason': gate_reject_reason | trim, 'request_id': gate_request_id | default(none)} }}"
 
+# One dict expression keeps JSON nulls (a templated scalar would render "").
+# gate_state is the State the gate built before it stopped, if any.
 - name: Publish STOP to downstream workflow nodes
   ansible.builtin.set_stats:
-    data:
-      gate_decision: null
-      gate_outcome: STOP
-      gate_rejection: "{{ gate_rejection }}"
-      gate_served_model: null
-      label_mass: null
-      required_approver: null
+    data: >-
+      {{ {'gate_decision': none,
+          'gate_outcome': 'STOP',
+          'gate_rejection': gate_rejection,
+          'gate_served_model': none,
+          'gate_state': (gate_state | default(none)),
+          'label_mass': none,
+          'required_approver': none} }}
     per_host: false
 
 - name: End the gate job (successfully) after a fail-closed STOP

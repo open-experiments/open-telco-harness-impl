@@ -22,6 +22,11 @@ argument_specs:
             type: str
             required: true
             description: BGP neighbor address, as configured on the device.
+          direction:
+            type: str
+            required: false
+            choices: [inbound]
+            description: Soft reset direction; only an inbound soft reset (route refresh) is allowed.
   run:
     short_description: BGP soft reset
     description:
@@ -46,6 +51,11 @@ argument_specs:
             type: str
             required: true
             description: BGP neighbor address, as configured on the device.
+          direction:
+            type: str
+            required: false
+            choices: [inbound]
+            description: Soft reset direction; only an inbound soft reset (route refresh) is allowed.
   verify:
     short_description: Verify the bgp soft reset by reading the device back
     options:
@@ -66,6 +76,11 @@ argument_specs:
             type: str
             required: true
             description: BGP neighbor address, as configured on the device.
+          direction:
+            type: str
+            required: false
+            choices: [inbound]
+            description: Soft reset direction; only an inbound soft reset (route refresh) is allowed.
   rollback:
     short_description: Restore the pre-action snapshot and check the read-back
     options:
@@ -86,6 +101,11 @@ argument_specs:
             type: str
             required: true
             description: BGP neighbor address, as configured on the device.
+          direction:
+            type: str
+            required: false
+            choices: [inbound]
+            description: Soft reset direction; only an inbound soft reset (route refresh) is allowed.
       pb_snapshot_id:
         type: str
         required: true

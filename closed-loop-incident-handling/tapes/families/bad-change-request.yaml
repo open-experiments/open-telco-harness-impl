@@ -25,6 +25,8 @@ fixtures:
     alarmType: processingErrorAlarm
     probableCause: configurationOrCustomizationError
     specificProblem: Pending change {change} references {device}
+    specificProblemCode: pending-change-reference
+    counterDeltas: []
     alarmedObject: {id: '{device}', '@referredType': Resource}
     alarmRaisedTime: '{raised_time}'
   kpis:
@@ -60,6 +62,7 @@ change:
     description: '{change_text}'
     severity: minor
     ticketType: change
+    requestType: interface-config
     status: pending
     relatedEntity:
     - {role: device, entity: {id: '{device}', '@referredType': Resource}, '@type': RelatedEntity}

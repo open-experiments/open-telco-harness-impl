@@ -23,6 +23,8 @@ fixtures:
     alarmType: qualityOfServiceAlarm
     probableCause: thresholdCrossed
     specificProblem: Packet loss above threshold on {interface}
+    specificProblemCode: packet-loss-threshold
+    counterDeltas: []
     alarmedObject: {id: '{device}', '@referredType': Resource}
     alarmRaisedTime: '{raised_time}'
   kpis:

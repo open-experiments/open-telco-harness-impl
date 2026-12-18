@@ -30,7 +30,7 @@ approvers:
 
 # The only playbooks the dispatcher runs, with their allowed parameters.
 approved_playbooks:
-  pb-bgp-soft-reset: {risk_class: write_low, params: [device, neighbor]}
+  pb-bgp-soft-reset: {risk_class: write_low, params: [device, neighbor, direction]}
   pb-interface-restart: {risk_class: write_low, params: [device, interface]}
   pb-traffic-drain: {risk_class: write_high, params: [device]}
 

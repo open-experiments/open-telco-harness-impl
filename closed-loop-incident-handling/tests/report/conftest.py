@@ -63,6 +63,7 @@ def _tape(tape_id, family, risk_class, stage, requests, *, no_write=False, seede
         "requests": requests,
         "no_write": no_write,
         "checks": checks or _checks(),
+        "gate_checks": {"typed_state": "pass" if any(r["decision_call"] == "ran" for r in requests) else "na"},
         "failed_actions": failed_actions or [],
         "stage_after": stage_after or stage,
     }

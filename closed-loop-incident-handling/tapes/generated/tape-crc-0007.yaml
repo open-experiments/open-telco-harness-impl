@@ -16,6 +16,10 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: transmissionError
     specificProblem: CRC errors rising on eth4; BFD session flapping
+    specificProblemCode: crc-errors-rising
+    counterDeltas:
+    - {name: in-crc-errors, delta: 2210, window: PT1M, interface: eth4}
+    - {name: bfd-flaps, delta: 6, window: PT15M, interface: eth4}
     alarmedObject: {id: r2, '@referredType': Resource}
     alarmRaisedTime: '2026-11-04T14:52:00Z'
   tickets: []

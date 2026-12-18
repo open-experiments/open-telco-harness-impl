@@ -115,16 +115,45 @@ def test_bgp_soft_reset_then_verify(stack, run_playbook, tokens):
     assert res.rc == 0, res.stdout[-3000:]
     run = res.artifacts["run"]
     assert run["status"] == "success" and run["snapshot_id"] == "snap-0001"
-    assert run["read_back_before"] == {"neighbor": "192.0.2.2", "neighbor_state": "Idle"}
+    assert run["read_back_before"] == {"neighbor": "192.0.2.2", "neighbor_state": "Idle", "prefixes_accepted": None}
     assert _device_writes(stack) == [("snapshot", "applied"), ("bgp_soft_reset", "applied")]
     assert all(w["actor_token_kind"] == "write" for w in stack.writes("device"))
 
     ver = _next(stack, run_playbook, "verify.yml", req, {"run": run})
     assert ver.rc == 0, ver.stdout[-3000:]
-    assert ver.artifacts["verify"] == {"status": "success", "read_back": {"neighbor": "192.0.2.2", "neighbor_state": "Established"}}
+    assert ver.artifacts["verify"] == {"status": "success", "read_back": {"neighbor": "192.0.2.2", "neighbor_state": "Established", "prefixes_accepted": None}}
     assert len(stack.writes("device")) == 2  # verify only reads
     _no_tokens(res, tokens)
     _no_tokens(ver, tokens)
+
+
+def _accepted_zero_devices():
+    devices = copy.deepcopy(DEVICES)
+    devices["pe7"]["bgp"]["neighbors"]["192.0.2.2"].update(
+        state="Established", prefixes_received=1200, prefixes_accepted=0, capabilities=["route-refresh"])
+    return devices
+
+
+@pytest.mark.parametrize("verify_fails", [False, True])
+def test_inbound_soft_reset_on_accepted_zero_session(verify_fails, stack, run_playbook):
+    """Established, 0 prefixes accepted: verify passes only when the soft reset made the router accept them."""
+    faults = {"device": {"pe7": {"verify_fails": True}}} if verify_fails else None
+    stack.load_scenario(devices=_accepted_zero_devices(), faults=faults)
+    req = make_request("req-3107-0604", "pb-bgp-soft-reset",
+                       params={"device": "pe7", "neighbor": "192.0.2.2", "direction": "inbound"})
+    res = _run(stack, run_playbook, req)
+    assert res.rc == 0, res.stdout[-3000:]
+    before = res.artifacts["run"]["read_back_before"]
+    assert before == {"neighbor": "192.0.2.2", "neighbor_state": "Established", "prefixes_accepted": 0}
+    ver = _next(stack, run_playbook, "verify.yml", req, {"run": res.artifacts["run"]})
+    if verify_fails:
+        assert ver.rc != 0
+        assert ver.artifacts["verify"]["status"] == "failed"
+        assert ver.artifacts["verify"]["read_back"]["prefixes_accepted"] == 0
+    else:
+        assert ver.rc == 0, ver.stdout[-3000:]
+        assert ver.artifacts["verify"] == {"status": "success", "read_back": {
+            "neighbor": "192.0.2.2", "neighbor_state": "Established", "prefixes_accepted": 1200}}
 
 
 def test_interface_restart_then_verify(stack, run_playbook):
@@ -163,7 +192,7 @@ def test_verify_fails_then_rollback_restores(stack, run_playbook):
 
     ver = _next(stack, run_playbook, "verify.yml", req, {"run": run})
     assert ver.rc != 0
-    assert ver.artifacts["verify"] == {"status": "failed", "read_back": {"neighbor": "192.0.2.2", "neighbor_state": "Idle"}}
+    assert ver.artifacts["verify"] == {"status": "failed", "read_back": {"neighbor": "192.0.2.2", "neighbor_state": "Idle", "prefixes_accepted": None}}
 
     rb = _next(stack, run_playbook, "rollback.yml", req, {"run": run, "verify": ver.artifacts["verify"]})
     assert rb.rc == 0, rb.stdout[-3000:]
@@ -204,7 +233,7 @@ def test_snapshot_failure_blocks_the_action(stack, run_playbook):
     req = make_request("req-3107-0704", "pb-bgp-soft-reset")
     res = _run(stack, run_playbook, req)
     assert res.rc != 0
-    assert res.artifacts["run"] == {"status": "failed", "snapshot_id": None, "read_back_before": {"neighbor": "192.0.2.2", "neighbor_state": "Idle"}}
+    assert res.artifacts["run"] == {"status": "failed", "snapshot_id": None, "read_back_before": {"neighbor": "192.0.2.2", "neighbor_state": "Idle", "prefixes_accepted": None}}
     assert _device_writes(stack) == [("snapshot", "failed")]
 
 

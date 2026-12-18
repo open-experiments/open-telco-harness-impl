@@ -22,6 +22,8 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: communicationProtocolError
     specificProblem: BGP session to {neighbor} down
+    specificProblemCode: bgp-session-down
+    counterDeltas: [{name: bgp-session-flaps, delta: 2, window: PT15M}]
     alarmedObject: {id: '{device}', '@referredType': Resource}
     alarmRaisedTime: '{raised_time}'
   kpis:

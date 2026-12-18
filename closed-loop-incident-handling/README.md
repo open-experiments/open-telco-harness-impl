@@ -49,6 +49,7 @@ from this folder.
 | Stateful mocks of the systems of record, reset before every tape | Real network devices or vendor APIs |
 | Action jobs: notify, approval, run, verify, rollback, clear alarm, audit | Judge-based trajectory checks; the report lists them as not run offline |
 | Eight rule-based trajectory checks and gate agreement on every tape | Throughput or latency at production scale |
+| The typed Decision State: the gate builds it from its own reads, checks it against `vendor/decision-state.schema.json`, and fails closed on a failed read or check | Whether typed evidence improves label quality: the recorded labels were generated without either State, so that needs a live Decision run |
 
 Three more limits apply:
 
@@ -58,6 +59,38 @@ Three more limits apply:
 - **Read-class requests.** The recipe says reads never use the action-request tool. Some tapes still submit a `read`-class `noc.record_finding` request; the gate records it as a skipped LOOK.
 
 Thresholds and labels are pending operator SME sign-off; scenarios are fictitious.
+
+## Decision State
+
+Where the skip table sends a request to Decision, the gate job builds a typed
+Decision State from its own reads of the systems of record, with its own read
+token:
+
+1. It reads the trigger alarm from TMF642. Offline, the correlation id is the
+   trigger alarm id the intake recorded.
+2. It takes the alarmed resource from that alarm's `alarmedObject.id`. The
+   offline harness has no inventory resolution step, so it treats that id as
+   the resource id.
+3. It reads change records and tickets on that resource from TMF621, and
+   proves the list complete against `X-Total-Count`. Offline, change records
+   are tickets with `ticketType: change`.
+
+From the request it keeps only `capability`, `risk_class` and `parameters`.
+The agent's notes, summary, advisory label, `recent_change` and
+`existing_ticket` never reach Decision. A request that leaves out
+`recent_change` cannot hide an active change on the alarmed resource. The
+agent's `recent_change` and `existing_ticket` are only compared with the gate's
+reads; a difference goes into the gate decision's reasons for the approver.
+`cause_class` comes from the (probable cause, alarm type) rule table in the
+gate collection, and a pair no rule covers gives `other`.
+
+The State is checked against the whole `vendor/decision-state.schema.json`.
+A failed or incomplete read, a cleared trigger alarm, more than one matching
+change, an unknown status, a missing alarm field, or a failed check is a
+recorded STOP with no Decision call. The replay shows that the gate builds,
+checks and sends this State and fails closed. The recorded labels are served by
+request id and were generated without either State, so label quality needs a
+live Decision run.
 
 ## How the pieces map to roles
 
@@ -119,8 +152,8 @@ The two Decision paths:
   first token's log probabilities and applies the label-mass floor.
 - **Decision 2.5.** The `decision_request_systemone` filter builds a `POST
   /v1/systemone` request with no `model`: one choice question keyed `gate`,
-  with the five labels as its criteria and the evidence bundle and proposed
-  step as State. The gateway route selects the Decision 2.5 server, which is
+  with the five labels as its criteria and the typed Decision State as
+  `state`. The gateway route selects the Decision 2.5 server, which is
   never exposed directly. The gate takes the most probable label when the
   answer's confidence is at or above the policy's `confidence_floor`.
 
@@ -136,8 +169,9 @@ shape against the vendored slot contracts.
 ## Contracts
 
 The gate validates every action request and every gate decision against
-`vendor/decision-gate.schema.json`, a byte copy of the docs repository's
-`schemas/decision-gate.schema.json` pinned by commit and SHA-256 in
+`vendor/decision-gate.schema.json`, and every Decision State against
+`vendor/decision-state.schema.json`. Both are byte copies of the docs
+repository's `schemas/` files, pinned by commit and SHA-256 in
 [vendor/PROVENANCE.txt](vendor/PROVENANCE.txt).
 
 | Schema field | What this implementation does |

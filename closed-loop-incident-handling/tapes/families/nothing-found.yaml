@@ -21,6 +21,8 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: lossOfSignal
     specificProblem: Link down on {interface}
+    specificProblemCode: link-down
+    counterDeltas: []
     alarmedObject: {id: '{device}', '@referredType': Resource}
     alarmRaisedTime: '{raised_time}'
   kpis:
@@ -56,6 +58,7 @@ change:
     description: Update the interface description on eth7 of {device}; no traffic impact expected.
     severity: minor
     ticketType: change
+    requestType: interface-config
     status: resolved
     relatedEntity:
     - {role: device, entity: {id: '{device}', '@referredType': Resource}, '@type': RelatedEntity}

@@ -141,6 +141,8 @@ class RunnerState:
             "result": summary["result"],
             "status": result.status,
             "gate_decision": result.artifacts.get("gate_decision"),
+            # The typed Decision State the gate built and sent (or would send), else null.
+            "gate_state": result.artifacts.get("gate_state"),
             "approval": result.artifacts.get("approval"),
             "nodes": [
                 {"identifier": n.identifier, "type": n.type, "status": n.status, "launched": n.launched}

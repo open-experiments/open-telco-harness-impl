@@ -150,13 +150,21 @@ def _question() -> str:
 
 
 def _recorded():
-    """(tape name, action request, recorded Decision response) for every recorded readout."""
+    """(tape name, typed Decision State, recorded Decision response) for every recorded readout.
+
+    The State is the one the gate role builds from the tape's fixtures (its
+    trigger alarm and the records on the alarmed resource); the gate sends
+    that State, never the action request.
+    """
+    from tools.gen_tapes import tape_state
+
     for path in TAPES:
         tape = yaml.safe_load(path.read_text(encoding="utf-8"))
         for step in tape.get("steps") or []:
             ar = step.get("action_request") if isinstance(step, dict) else None
             if isinstance(ar, dict) and "recorded_decision" in ar:
-                yield path.name, ar["request"], ar["recorded_decision"]
+                state = tape_state(tape["fixtures"], ar["request"], tape["fixed_time"])
+                yield path.name, state, ar["recorded_decision"]
 
 
 # ---- field rules ------------------------------------------------------------
@@ -1010,7 +1018,12 @@ def test_two_calls_for_one_contract_fail(cid):
 
 @pytest.mark.parametrize("revision", ["0123456789abcdef", "unpinned"])
 def test_gate_decision_with_a_bare_revision_validates(revision):
-    _name, request, _body = next(_recorded())
+    request = next(
+        step["action_request"]["request"]
+        for path in TAPES
+        for step in yaml.safe_load(path.read_text(encoding="utf-8")).get("steps") or []
+        if "recorded_decision" in (step.get("action_request") or {})
+    )
     policy = yaml.safe_load(GATE_POLICY.read_text(encoding="utf-8"))
     probs = {"LOOK": 0.01, "NOTIFY": 0.01, "REVIEW": 0.02, "ACT": 0.95, "STOP": 0.01}
     readout = {"raw": probs, "mass": 1.0, "confidence": systemone_confidence(list(probs.values()))}

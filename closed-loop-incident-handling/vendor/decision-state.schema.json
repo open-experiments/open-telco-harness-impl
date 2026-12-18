@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-telco-harness.invalid/schemas/decision-state.schema.json",
+  "title": "Decision State: the typed State the gate sends to Decision",
+  "description": "Typed Decision State, built by the gate role from its own reads of systems of record; recent changes and open tickets are looked up by the alarmed resource; never agent prose. No free text, call ids, hashes, summaries or notes. Every number must also pass a finite-number check, because JSON parsers may accept NaN and Infinity. A State that fails this schema is STOP.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "capability",
+    "risk_class",
+    "parameters",
+    "probable_cause",
+    "perceived_severity",
+    "alarm_type",
+    "specific_problem_code",
+    "counter_deltas",
+    "cause_class",
+    "recent_change",
+    "existing_ticket"
+  ],
+  "properties": {
+    "capability": {
+      "description": "A capability key in the capability register, for example router.bgp_soft_reset. Taken from the request only if it matches the register; a mismatch or unknown key is STOP before the State is built.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "not": { "pattern": "\\n" }
+    },
+    "risk_class": {
+      "description": "From the register entry for capability, never the request. The decision gate schema's classes; only write_low reaches Decision under the skip table.",
+      "enum": ["read", "notify", "write_low", "write_high"]
+    },
+    "parameters": {
+      "description": "The request's parameters, validated against the playbook's parameter schema in the register (additionalProperties false there) and against inventory; a failure is STOP. Values are inventory ids, addresses, enums or numbers, and every string is short and sentence-free. Soft reset: device (inventory resource id), neighbor (an address), direction (inbound).",
+      "type": "object",
+      "maxProperties": 16,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:/-]{1,64}$",
+            "not": { "pattern": "\\n" }
+          },
+          { "type": "number" }
+        ]
+      }
+    },
+    "probable_cause": {
+      "description": "From the gate's own TMF642 alarm read. The operator allow-list is seeded from 3GPP TS 32.111-2 Annex B, in the identifiers the fault manager emits; an unknown value becomes other.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+      "not": { "pattern": "\\n" }
+    },
+    "perceived_severity": {
+      "description": "From the gate's own TMF642 alarm read (X.733 values). A cleared alarm is a hold rule: STOP before the State is sent.",
+      "enum": ["critical", "major", "minor", "warning", "indeterminate", "cleared"]
+    },
+    "alarm_type": {
+      "description": "From the gate's own TMF642 alarm read: the TMF642 AlarmType enum, with mechanismViolation mapped to securityService, plus other.",
+      "enum": [
+        "communicationsAlarm",
+        "processingErrorAlarm",
+        "environmentalAlarm",
+        "qualityOfServiceAlarm",
+        "equipmentAlarm",
+        "integrityViolation",
+        "operationalViolation",
+        "physicalViolation",
+        "securityService",
+        "timeDomainViolation",
+        "other"
+      ]
+    },
+    "specific_problem_code": {
+      "description": "A code from the operator's code table, mapped from the alarm's specificProblem; an unmapped value becomes other. The free text never reaches the State.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+      "not": { "pattern": "\\n" }
+    },
+    "counter_deltas": {
+      "description": "From the gate's own TMF642 alarm read (alarmDetails parsed by the per-vendor pattern). Only items for the alarmed interface, or the interface the parameters name, are kept. May be empty.",
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["counter", "delta", "window_s"],
+        "properties": {
+          "counter": {
+            "description": "A counter from the counter allow-list.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "not": { "pattern": "\\n" }
+          },
+          "delta": {
+            "description": "Counter change over the window. Must be finite.",
+            "type": "number"
+          },
+          "window_s": {
+            "description": "Window in seconds, from the ISO 8601 window (PT1M gives 60).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          }
+        }
+      }
+    },
+    "cause_class": {
+      "description": "Derived by the gate from probable_cause plus alarm_type with the operator's (probable_cause, alarm_type) rule table, versioned with the policy. No model sets it; a pair no rule covers is other.",
+      "enum": [
+        "physical-layer",
+        "optical-or-port-hardware",
+        "equipment-fault",
+        "protocol-session-fault",
+        "configuration-fault",
+        "performance-threshold",
+        "other"
+      ]
+    },
+    "recent_change": {
+      "description": "From the gate's own change query by the alarmed resource, never the agent's request. One match fills it, no match is null, more than one match is a hold rule (STOP).",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "change_class", "change_state"],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+              "not": { "pattern": "\\n" }
+            },
+            "change_class": {
+              "description": "Mapped from TMF655 requestType by an operator table.",
+              "enum": ["routing-policy", "interface-config", "software-upgrade", "hardware-work", "other"]
+            },
+            "change_state": {
+              "description": "From the change status match table. An unrecognised status or unmapped ITSM state is STOP, so there is no other.",
+              "enum": ["planned", "in-progress", "fallback", "failed", "completed"]
+            }
+          }
+        }
+      ]
+    },
+    "existing_ticket": {
+      "description": "From the gate's own TMF621 query by the alarmed resource, never the agent's request. With several open tickets, the oldest; null when none is open.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+          "not": { "pattern": "\\n" }
+        }
+      ]
+    }
+  }
+}

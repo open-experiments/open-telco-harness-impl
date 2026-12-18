@@ -83,5 +83,6 @@ def test_filters_are_exposed():
     names = set(gate.FilterModule().filters())
     assert {
         "label_readout", "effective_ceiling", "decide", "build_gate_decision", "gate_messages", "reject_decision",
-        "decision_request_systemone", "systemone_readout",
+        "decision_request_systemone", "systemone_readout", "typed_state", "alarmed_resource", "complete_list",
+        "state_mismatches",
     } <= names

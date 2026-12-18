@@ -39,14 +39,19 @@ def _audit_records(url: str, admin: str) -> list:
 
 
 @pytest.fixture
-def client(tokens, inbox, audit_store, tmp_path):
+def client(tokens, inbox, audit_store, records, tmp_path):
     from runner.app import create_app
     from runner.profile import load_profile
 
+    from conftest import trigger_alarm
+
+    # The gate reads the trigger alarm and the records on its alarmed resource for the typed State.
+    records.load([trigger_alarm(SAMPLE_REQUEST)])
     prof = load_profile(CLOSED_LOOP_ROOT / "config" / "offline.yml")
     prof = dataclasses.replace(
         prof,
-        services={**prof.services, "inbox_url": inbox.url, "audit_url": audit_store},
+        services={**prof.services, "inbox_url": inbox.url, "audit_url": audit_store,
+                  "tmf642_url": records.urls["tmf642"], "tmf621_url": records.urls["tmf621"]},
         extra_vars={"standin_fail_requests": {"verify": ["req-3107-2002"]}},
         tape_set_version="tapes-test-0001",
     )

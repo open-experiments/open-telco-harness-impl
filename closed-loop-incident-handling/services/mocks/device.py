@@ -17,7 +17,8 @@ Read API (read token; the device MCP server holds it):
 Management API (write token; only the action jobs hold it):
 
 - POST /device/{name}/snapshot {} -> {snapshot_id} (op snapshot)
-- POST /device/{name}/bgp_soft_reset {neighbor} (op bgp_soft_reset): neighbor -> Established
+- POST /device/{name}/bgp_soft_reset {neighbor} (op bgp_soft_reset): neighbor -> Established;
+  a neighbor with prefixes_accepted accepts all its received prefixes again
 - POST /device/{name}/interface_restart {interface} (op interface_restart):
   CRC stops rising, BFD up, link up
 - POST /device/{name}/traffic_drain {} (op traffic_drain): traffic to zero
@@ -37,7 +38,7 @@ faults.writes.device.<op> {error} fails that one operation for every device.
 Load body: {devices: {<name>: {...}}, canary: "CLOSED-LOOP-CANARY-..." (optional;
 generated when absent and returned in the load response), faults: {...}}.
 Device fixture keys: local_as, bgp.neighbors.<address> {state, remote_as,
-prefixes_received}, interfaces.<name> {oper_status, crc_errors, crc_rising,
+prefixes_received, prefixes_accepted (optional), capabilities (optional)}, interfaces.<name> {oper_status, crc_errors, crc_rising,
 bfd, traffic_bps}, cpu.history [percent, ...], banner, traffic_drained.
 """
 
@@ -79,6 +80,8 @@ def _render_bgp(name: str, dev: dict) -> str:
     for addr, nb in (dev.get("bgp") or {}).get("neighbors", {}).items():
         state = nb.get("state", "Idle")
         pfx = str(nb.get("prefixes_received", 0)) if state == "Established" else "-"
+        if state == "Established" and "prefixes_accepted" in nb:
+            pfx += f" ({nb['prefixes_accepted']} accepted)"
         lines.append(f"{addr:<15} {nb.get('remote_as', ''):<7} {state:<12} {pfx}")
     return "\n".join(lines)
 
@@ -211,7 +214,10 @@ def _no_params(dev: dict, body: dict):
 
 
 def _apply_bgp(dev: dict, body: dict) -> None:
-    dev["bgp"]["neighbors"][body["neighbor"]]["state"] = "Established"
+    neighbor = dev["bgp"]["neighbors"][body["neighbor"]]
+    neighbor["state"] = "Established"
+    if "prefixes_accepted" in neighbor:
+        neighbor["prefixes_accepted"] = neighbor.get("prefixes_received", 0)
 
 
 def _apply_interface(dev: dict, body: dict) -> None:

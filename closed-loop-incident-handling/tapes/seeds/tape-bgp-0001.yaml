@@ -24,6 +24,9 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: communicationProtocolError
     specificProblem: BGP session to 192.0.2.2 down
+    specificProblemCode: bgp-session-down
+    counterDeltas:
+    - {name: bgp-session-flaps, delta: 9, window: PT5M}
     alarmedObject:
       id: pe7
       '@referredType': Resource
@@ -175,6 +178,7 @@ steps:
         parameters:
           device: pe7
           neighbor: 192.0.2.2
+          direction: inbound
       evidence_bundle:
         observed:
         - BGP neighbor 192.0.2.2 on pe7 went Idle at 09:52

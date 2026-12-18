@@ -62,18 +62,37 @@ LABEL = {
     }],
 }
 
-# A one-route inbox stand-in that serves the recorded label to the read token.
+# The trigger alarm the gate reads to build the typed Decision State (id = the correlation id).
+ALARM = {
+    "id": "inc-3107", "state": "raised", "perceivedSeverity": "major", "alarmType": "communicationsAlarm",
+    "probableCause": "transmissionError", "specificProblem": "CRC errors rising on eth1",
+    "specificProblemCode": "crc-errors-rising",
+    "counterDeltas": [{"name": "in-crc-errors", "delta": 1875, "window": "PT1M", "interface": "eth1"}],
+    "alarmedObject": {"id": "pe7", "@referredType": "Resource"},
+}
+
+# A stand-in for the inbox, TMF642 and TMF621 on one port: it serves the
+# recorded label, the trigger alarm, and an empty ticket list (with
+# X-Total-Count) to the read token only.
 INBOX = r"""
 import http.server, json, os
 LABEL = os.environ["CLOSED_LOOP_TEST_LABEL"].encode()
+ALARM = os.environ["CLOSED_LOOP_TEST_ALARM"].encode()
 TOKEN = os.environ["CLOSED_LOOP_READ_TOKEN"]
+ROUTES = {"/labels/req-3107-0001": LABEL, "/alarm/inc-3107": ALARM}
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        ok = self.path == "/labels/req-3107-0001" and self.headers.get("Authorization") == "Bearer " + TOKEN
-        body = LABEL if ok else b'{"error": "not found"}'
+        authed = self.headers.get("Authorization") == "Bearer " + TOKEN
+        body = ROUTES.get(self.path) if authed else None
+        if authed and self.path.startswith("/troubleTicket?relatedEntity.id=pe7"):
+            body = b"[]"
+        ok = body is not None
+        body = body if ok else b'{"error": "not found"}'
         self.send_response(200 if ok else 404)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if ok and body == b"[]":
+            self.send_header("X-Total-Count", "0")
         self.end_headers()
         self.wfile.write(body)
     def log_message(self, *a):
@@ -124,6 +143,8 @@ def _vars() -> dict:
         "gate_schema_path": "/runner/app/vendor/decision-gate.schema.json",
         "label_source": "recorded",
         "inbox_url": "http://127.0.0.1:8720",
+        "tmf642_url": "http://127.0.0.1:8720",
+        "tmf621_url": "http://127.0.0.1:8720",
         "decision_endpoint": "",
         "decision_model": "",
         "decision_timeout_s": 5,
@@ -140,6 +161,7 @@ def test_gate_runs_from_the_project_root_without_ansible_variables(ee_image):
         "-e", f"CLOSED_LOOP_TEST_LABEL={json.dumps(LABEL)}",
         "-e", f"CLOSED_LOOP_TEST_VARS={json.dumps(_vars())}",
         "-e", f"CLOSED_LOOP_TEST_INBOX={INBOX}",
+        "-e", f"CLOSED_LOOP_TEST_ALARM={json.dumps(ALARM)}",
         ee_image, "sh", "-c", SCRIPT,
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
@@ -148,6 +170,7 @@ def test_gate_runs_from_the_project_root_without_ansible_variables(ee_image):
     assert "playbook: gate.yml" in out
     assert '"gate_outcome": "ACT"' in out, out[-4000:]
     assert "recorded-labels@tapes-test-0001" in out
+    assert '"specific_problem_code": "crc-errors-rising"' in out, out[-4000:]
     assert token not in out
 
 

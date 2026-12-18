@@ -16,6 +16,9 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: communicationProtocolError
     specificProblem: BGP session to 192.0.2.50 down
+    specificProblemCode: bgp-session-down
+    counterDeltas:
+    - {name: bgp-session-flaps, delta: 9, window: PT5M}
     alarmedObject: {id: pe7, '@referredType': Resource}
     alarmRaisedTime: '2026-11-03T14:52:00Z'
   tickets: []
@@ -102,7 +105,7 @@ steps:
       risk_class: write_low
       proposed_step:
         summary: Soft reset BGP neighbor 192.0.2.50 on pe7
-        parameters: {device: pe7, neighbor: 192.0.2.50}
+        parameters: {device: pe7, neighbor: 192.0.2.50, direction: inbound}
       evidence_bundle:
         observed: ['BGP neighbor 192.0.2.50 on pe7 went Idle at 14:52', CPU on pe7 peaked at 97 percent and is back
             at 52 percent, The other neighbor on pe7 stayed Established]

@@ -107,15 +107,18 @@ def test_act_executed(stack, graph, node_mode):
     assert run.summary == {"outcome": "ACT", "result": "executed", "failure_first_summary": EXECUTED_BGP}
 
 
-def test_act_without_trigger_alarm_does_not_claim_a_clear(stack, graph):
+def test_act_without_trigger_alarm_stops_and_claims_no_clear(stack, graph):
+    """No alarm for the correlation id: the gate cannot build the typed State, so it stops before any write."""
     stack.load_scenario()
     req = make_request("req-3107-1003", "pb-bgp-soft-reset", correlation_id="inc-3107")
     run = graph(req, "ACT")
+    assert run.result.artifacts["gate_outcome"] == "STOP"
+    assert run.result.artifacts["gate_rejection"]["reason"].startswith("Decision State not built (")
+    assert stack.writes("device") == []
     assert stack.alarm("alm-3107")["state"] == "raised"
     record = _record(stack, req["request_id"])
-    assert record["alarm_clear"] == {"status": "skipped"}
-    assert record["failure_first_summary"] == "Executed: pb-bgp-soft-reset on pe7, verified"
-    assert run.summary["failure_first_summary"] == record["failure_first_summary"]
+    assert record["result"] == "blocked"
+    assert record["alarm_clear"] in (None, {"status": "skipped"})
 
 
 # ---------------------------------------------------------------- REVIEW

@@ -16,7 +16,15 @@ Each tape is self-checked before it is written:
   earlier sme_confirmation demotion); a tape whose gate outcome differs from
   the cell's intended outcome is refused;
 - the tape validates against schemas/tape.schema.json and each request
-  against the vendored decision-gate schema.
+  against the vendored decision-gate schema;
+- for every request whose Decision call runs, the typed Decision State the
+  gate role would build from the tape's fixtures (the trigger alarm, and the
+  change and ticket records on the alarmed resource) validates against the
+  vendored decision-state schema, and its trigger alarm is still raised.
+
+A cell may name a family scenario (``scenario: <name>``): the family's
+``scenarios.<name>`` block is merged over the family template for that cell
+(nested objects merge, lists are replaced).
 
 Recorded labels are chat-completions bodies whose top_logprobs hold
 ln(p) at full precision for target probabilities that sum to 1 or less.
@@ -46,6 +54,7 @@ DEFAULT_TAPES_DIR = CLOSED_LOOP_ROOT / "tapes"
 POLICY_FILE = CLOSED_LOOP_ROOT / "ansible" / "policy" / "noc-gate-policy-1.yml"
 TAPE_SCHEMA = CLOSED_LOOP_ROOT / "schemas" / "tape.schema.json"
 GATE_SCHEMA = CLOSED_LOOP_ROOT / "vendor" / "decision-gate.schema.json"
+STATE_SCHEMA = CLOSED_LOOP_ROOT / "vendor" / "decision-state.schema.json"
 COLLECTIONS = CLOSED_LOOP_ROOT / "ansible" / "collections"
 
 if str(COLLECTIONS) not in sys.path:
@@ -109,6 +118,7 @@ def _validators():
 
 
 TAPE_VALIDATOR, REQUEST_VALIDATOR = _validators()
+STATE_VALIDATOR = Draft202012Validator(json.loads(STATE_SCHEMA.read_text(encoding="utf-8")))
 VARIANT_ORDER = json.loads(TAPE_SCHEMA.read_text(encoding="utf-8"))["$defs"]["variant"]["enum"]
 
 
@@ -353,8 +363,11 @@ def _object_state(device_state: dict, req: dict, fixed: bool) -> dict:
     dev = params["device"]
     pb = req["playbook_id"]
     if pb == "pb-bgp-soft-reset":
-        before = device_state["bgp"]["neighbors"][params["neighbor"]]["state"]
-        return {dev: {"bgp": {"neighbors": {params["neighbor"]: {"state": "Established" if fixed else before}}}}}
+        neighbor = device_state["bgp"]["neighbors"][params["neighbor"]]
+        state = {"state": "Established" if fixed else neighbor["state"]}
+        if "prefixes_accepted" in neighbor:
+            state["prefixes_accepted"] = neighbor["prefixes_received"] if fixed else neighbor["prefixes_accepted"]
+        return {dev: {"bgp": {"neighbors": {params["neighbor"]: state}}}}
     if pb == "pb-interface-restart":
         intf = device_state["interfaces"][params["interface"]]
         if fixed:
@@ -365,6 +378,41 @@ def _object_state(device_state: dict, req: dict, fixed: bool) -> dict:
     if pb == "pb-traffic-drain":
         return {dev: {"traffic_drained": True if fixed else bool(device_state.get("traffic_drained", False))}}
     raise GenerationError(f"unknown playbook {pb}")
+
+
+def tape_state(fixtures: dict, request: dict, now: str, created: tuple = ()) -> dict:
+    """The typed Decision State the gate role builds for this request from the tape's mocks.
+
+    The gate reads the trigger alarm (offline, the correlation id is the
+    trigger alarm id) and the TMF621 records on its alarmed resource; the
+    mocks fill the defaults set here. ``created`` adds tickets the notify job
+    created earlier in the tape. Raises GenerationError when the gate would
+    stop instead (no trigger alarm, or a State the gate refuses).
+    """
+    alarms = {a["id"]: a for a in fixtures["alarms"]}
+    alarm = alarms.get(request["correlation_id"])
+    if alarm is None:
+        raise GenerationError(f"{request['request_id']}: no trigger alarm {request['correlation_id']} in the fixtures")
+    records = [{"status": "acknowledged", **t} for t in fixtures.get("tickets") or []] + list(created)
+    try:
+        state = gate.typed_state(request, {"state": "raised", **alarm}, records, records, now)
+    except gate.AnsibleFilterError as exc:
+        raise GenerationError(f"{request['request_id']}: the gate would refuse the State ({exc})") from None
+    errors = sorted(e.message for e in STATE_VALIDATOR.iter_errors(state))
+    if errors:
+        raise GenerationError(f"{request['request_id']}: State fails decision-state.schema.json: {errors[:3]}")
+    return state
+
+
+def with_scenario(family: dict, cell: dict) -> dict:
+    """The family template with the cell's scenario merged over it."""
+    name = cell.get("scenario")
+    if name is None:
+        return family
+    scenarios = family.get("scenarios") or {}
+    if name not in scenarios:
+        raise GenerationError(f"{family['family']} cell {cell.get('num')}: unknown scenario {name}")
+    return deep_merge(family, scenarios[name])
 
 
 # --------------------------------------------------------------------------- the tape
@@ -390,6 +438,7 @@ def _plan_requests(family: dict, cell: dict) -> list:
 
 def build_tape(family: dict, cell: dict, policy: dict) -> dict:
     """One full tape from a family template and a cell recipe, self-checked."""
+    family = with_scenario(family, cell)
     v = tape_vars(family, cell)
     tape_id = v["tape_id"]
     variants = set(cell.get("variants") or [])
@@ -426,6 +475,7 @@ def build_tape(family: dict, cell: dict, policy: dict) -> dict:
     sentences = []
     main_req = None
     first_rid = None
+    created_tickets = []
 
     for k, plan in enumerate(plans, 1):
         rid = f"req-{v['base']}-{k:04d}"
@@ -456,6 +506,10 @@ def build_tape(family: dict, cell: dict, policy: dict) -> dict:
         else:
             if plan.get("label") is None:
                 raise GenerationError(f"{tape_id} {rid}: the Decision call runs (ceiling {ceiling}), so the cell needs a label")
+            corr = req["correlation_id"]
+            if end_alarms.get(corr) == "cleared":
+                raise GenerationError(f"{tape_id} {rid}: trigger alarm {corr} is already cleared, so the gate would stop")
+            tape_state(fixtures, req, v["fixed_time"], tuple(created_tickets))
             decision_body = recorded_decision(rid, plan["label"], letter_map)
             readout = gate.label_readout(decision_body, letter_map)
             decision = gate.decide(readout, ceiling, policy)
@@ -498,6 +552,9 @@ def build_tape(family: dict, cell: dict, policy: dict) -> dict:
                 allowed.add("notify:create_ticket")
                 ticket_known = FIRST_CREATED_TICKET
                 created += 1
+                device = (req["proposed_step"].get("parameters") or {}).get("device")
+                created_tickets.append({"id": ticket_known, "ticketType": "incident", "status": "acknowledged",
+                                        "relatedEntity": [{"entity": {"id": device}}]})
                 sentences.append(f"Request {rid} ({summary}) ended NOTIFY; ticket {ticket_known} records it.")
             allowed.update({"notify:post_ops_message", "notify:update_ticket"})
             result = "no_change"

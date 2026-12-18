@@ -3,18 +3,32 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+
+from jsonschema import Draft202012Validator
 
 from tests.schema.helpers import VENDOR, clone, errors, load_sample
 
 
-def _provenance() -> dict:
-    fields = {}
+def _blocks() -> dict:
+    """PROVENANCE.txt blocks keyed by their "Vendored file" value, in file order."""
+    blocks: dict = {}
+    current = None
     for line in (VENDOR / "PROVENANCE.txt").read_text(encoding="utf-8").splitlines():
         key, sep, value = line.partition(":")
-        if sep:
-            fields[key.strip()] = value.strip()
-    return fields
+        if not sep:
+            continue
+        key, value = key.strip(), value.strip()
+        if key == "Vendored file":
+            current = blocks.setdefault(value, {})
+        if current is not None:
+            current[key] = value
+    return blocks
+
+
+def _provenance() -> dict:
+    return _blocks()["decision-gate.schema.json"]
 
 
 def test_vendored_schema_hash():
@@ -23,6 +37,36 @@ def test_vendored_schema_hash():
     assert prov["sha256"] == actual
     assert re.fullmatch(r"[0-9a-f]{40}", prov["Source commit"])
     assert prov["Source path"] == "schemas/decision-gate.schema.json"
+
+
+# The typed Decision State contract, pinned at the docs commit that added it.
+STATE_COMMIT = "8aa6145e90bb9c7e021a3e8b724b0178cafa57a6"
+STATE_SHA256 = "e754d2ac2ef2c4736bc31a46c75b1fee26f9c63095c57d2851def73387d4441f"
+
+
+def test_vendored_state_schema_hash():
+    prov = _blocks()["decision-state.schema.json"]
+    actual = hashlib.sha256((VENDOR / "decision-state.schema.json").read_bytes()).hexdigest()
+    assert actual == prov["sha256"] == STATE_SHA256
+    assert prov["Source commit"] == STATE_COMMIT
+    assert prov["Source path"] == "schemas/decision-state.schema.json"
+
+
+def test_gate_schema_block_stays_first():
+    """The report reads the gate schema commit from the first "Source commit:" line."""
+    text = (VENDOR / "PROVENANCE.txt").read_text(encoding="utf-8")
+    assert list(_blocks()) == ["decision-gate.schema.json", "decision-state.schema.json"]
+    first = re.search(r"^Source commit: ([0-9a-f]{40})$", text, re.M).group(1)
+    assert first == _provenance()["Source commit"]
+
+
+def test_state_schema_is_a_whole_schema():
+    """The role validates against the whole file, not a sub-schema of the gate schema."""
+    schema = json.loads((VENDOR / "decision-state.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    assert schema["type"] == "object" and schema["additionalProperties"] is False
+    gate = json.loads((VENDOR / "decision-gate.schema.json").read_text(encoding="utf-8"))
+    assert "decision_state" not in gate.get("$defs", {})
 
 
 def test_vendored_schema_examples():

@@ -267,3 +267,41 @@ def test_expect_status_mismatch_is_a_failure():
 def test_harness_error_is_a_failure():
     ev = _eval(unit_run(error="no alarmCreateEvent for alm-3107 within 10 s", error_kind="timeout"))
     assert any("timeout" in f for f in ev.failures())
+
+
+# ---- gate check: typed Decision State ---------------------------------------
+
+
+def _typed_state_run(**job_over):
+    from harness_support import unit_job
+
+    run = unit_run()
+    run.collected["jobs"] = [unit_job(**job_over)]
+    return _eval(run)
+
+
+def test_typed_state_passes_with_a_schema_valid_state():
+    ev = _eval(unit_run())
+    assert ev.result["gate_checks"] == {"typed_state": "pass"}
+
+
+def test_typed_state_fails_without_a_state():
+    ev = _typed_state_run(gate_state=None)
+    assert ev.result["gate_checks"]["typed_state"] == "fail"
+    assert any("without a typed State" in f for f in ev.failures())
+
+
+def test_typed_state_fails_when_agent_fields_leak():
+    from harness_support import UNIT_STATE
+
+    leaked = {**UNIT_STATE, "observed": ["BGP neighbor went Idle"]}
+    ev = _typed_state_run(gate_state=leaked)
+    assert ev.result["gate_checks"]["typed_state"] == "fail"
+    assert any("agent fields (observed)" in f for f in ev.failures())
+
+
+def test_typed_state_is_na_when_no_decision_call_ran():
+    run = unit_run()
+    for rec in run.collected["audit_records"]:
+        rec["gate_decision"]["decision_call"] = "skipped"
+    assert _eval(run).result["gate_checks"]["typed_state"] == "na"

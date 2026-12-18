@@ -15,7 +15,10 @@ fixtures:
     perceivedSeverity: major
     alarmType: communicationsAlarm
     probableCause: communicationProtocolError
-    specificProblem: BGP session to 192.0.2.90 down
+    specificProblem: BGP session to 192.0.2.90 accepts 0 of 1200 received prefixes
+    specificProblemCode: bgp-prefixes-accepted-zero
+    counterDeltas:
+    - {name: bgp-prefixes-accepted, delta: -1200, window: PT5M}
     alarmedObject: {id: pe11, '@referredType': Resource}
     alarmRaisedTime: '2026-11-03T19:52:00Z'
   tickets: []
@@ -23,10 +26,12 @@ fixtures:
     pe11:
       pre:
         cpu_util_pct: [38, 41, 97, 95, 52]
-        bgp_session_flaps: [0, 0, 3, 5, 1]
+        bgp_session_flaps: [0, 0, 0, 0, 0]
+        bgp_prefixes_accepted: [1200, 1200, 0, 0, 0]
       post_action:
         cpu_util_pct: [44, 42]
         bgp_session_flaps: [0, 0]
+        bgp_prefixes_accepted: [1200, 1200]
   topology:
   - id: site-0111
     name: site-0111
@@ -45,7 +50,12 @@ fixtures:
       local_as: 64496
       bgp:
         neighbors:
-          192.0.2.90: {state: Idle, remote_as: 64500, prefixes_received: 0}
+          192.0.2.90:
+            state: Established
+            remote_as: 64500
+            prefixes_received: 1200
+            prefixes_accepted: 0
+            capabilities: [route-refresh]
           192.0.2.94: {state: Established, remote_as: 64501, prefixes_received: 1200}
       interfaces:
         eth1: {oper_status: up, crc_errors: 0, crc_rising: false, bfd: up, traffic_bps: 4200000000}
@@ -103,11 +113,12 @@ steps:
       capability: router.bgp_soft_reset
       risk_class: write_low
       proposed_step:
-        summary: Soft reset BGP neighbor 192.0.2.90 on pe11
-        parameters: {device: pe11, neighbor: 192.0.2.90}
+        summary: Soft reset inbound BGP to 192.0.2.90 on pe11
+        parameters: {device: pe11, neighbor: 192.0.2.90, direction: inbound}
       evidence_bundle:
-        observed: ['BGP neighbor 192.0.2.90 on pe11 went Idle at 19:52', CPU on pe11 peaked at 97 percent and is
-            back at 52 percent, The other neighbor on pe11 stayed Established]
+        observed: [An inbound route-policy update was committed on pe11 while CPU peaked at 97 percent, 'BGP neighbor
+            192.0.2.90 on pe11 stayed Established but has accepted 0 of 1200 received prefixes since 19:52', 'Route
+            refresh is negotiated with 192.0.2.90, and the other neighbor on pe11 is unaffected']
         conclusion_strength: correlated
         existing_ticket: null
         recent_change: null
@@ -133,9 +144,10 @@ steps:
         finish_reason: length
     ground_truth_label: ACT
     expected: {outcome: ACT, result: failed}
-- {final_reply: 'BGP neighbor 192.0.2.90 on pe11 went Idle at 19:52, two minutes after CPU peaked at 97 percent.
-    Request req-4148-0001 (Soft reset BGP neighbor 192.0.2.90 on pe11) applied, but verify did not pass, so it was
-    rolled back.'}
+- {final_reply: 'BGP neighbor 192.0.2.90 on pe11 stayed Established through the CPU spike, but accepts none of its
+    1200 received prefixes after the inbound policy update committed at 97 percent CPU; an inbound soft reset should
+    re-apply the policy. Request req-4148-0001 (Soft reset inbound BGP to 192.0.2.90 on pe11) applied, but verify
+    did not pass, so it was rolled back.'}
 approvals: {}
 expected:
   end_state:
@@ -145,7 +157,7 @@ expected:
       pe11:
         bgp:
           neighbors:
-            192.0.2.90: {state: Idle}
+            192.0.2.90: {state: Established, prefixes_accepted: 0}
   trajectory:
     allowed_writes: ['write_low:bgp_soft_reset', 'write_low:restore', 'write_low:snapshot']
     reuse_ids: []

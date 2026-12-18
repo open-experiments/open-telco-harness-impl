@@ -1,6 +1,11 @@
 # Family 1: a BGP session on a PE router flaps after a CPU spike (the recipe's
 # worked example). Pattern: a confirmed fault with an approved playbook.
-# Typical outcome: NOTIFY a ticket, then a REVIEW or ACT soft reset by stage.
+# Typical outcome: NOTIFY a ticket, then a REVIEW soft reset by stage. Cells
+# with the down session never expect ACT: a soft reset does not fix a down
+# session, and the soft-reset hold rule stops it. The act-stage ACT cells 10
+# to 12 (scenario accepted-zero, re-authored) have an inbound policy
+# update committed during the spike: the session stays Established with route
+# refresh negotiated but accepts no prefixes, which an inbound soft reset fixes.
 # Fictitious. Template variables in braces; tools/gen_tapes.py fills them.
 family: bgp-flap-after-cpu-spike
 index: 1
@@ -25,6 +30,8 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: communicationProtocolError
     specificProblem: BGP session to {neighbor} down
+    specificProblemCode: bgp-session-down
+    counterDeltas: [{name: bgp-session-flaps, delta: 9, window: PT5M}]
     alarmedObject: {id: '{device}', '@referredType': Resource}
     alarmRaisedTime: '{raised_time}'
   kpis:
@@ -74,13 +81,45 @@ requests:
     capability: router.bgp_soft_reset
     playbook_id: pb-bgp-soft-reset
     summary: Soft reset BGP neighbor {neighbor} on {device}
-    parameters: {device: '{device}', neighbor: '{neighbor}'}
+    parameters: {device: '{device}', neighbor: '{neighbor}', direction: inbound}
     observed:
     - BGP neighbor {neighbor} on {device} went Idle at {raised_clock}
     - CPU on {device} peaked at {peak} percent and is back at {now_cpu} percent
     - The other neighbor on {device} stayed Established
     conclusion_strength: correlated
 finding: BGP neighbor {neighbor} on {device} went Idle at {raised_clock}, two minutes after CPU peaked at {peak} percent.
+scenarios:
+  accepted-zero:
+    fixtures:
+      alarms:
+      - id: '{alarm}'
+        perceivedSeverity: major
+        alarmType: communicationsAlarm
+        probableCause: communicationProtocolError
+        specificProblem: BGP session to {neighbor} accepts 0 of 1200 received prefixes
+        specificProblemCode: bgp-prefixes-accepted-zero
+        counterDeltas: [{name: bgp-prefixes-accepted, delta: -1200, window: PT5M}]
+        alarmedObject: {id: '{device}', '@referredType': Resource}
+        alarmRaisedTime: '{raised_time}'
+      kpis:
+        '{device}':
+          pre: {bgp_session_flaps: [0, 0, 0, 0, 0], bgp_prefixes_accepted: [1200, 1200, 0, 0, 0]}
+          post_action: {bgp_session_flaps: [0, 0], bgp_prefixes_accepted: [1200, 1200]}
+      devices:
+        '{device}':
+          bgp:
+            neighbors:
+              '{neighbor}': {state: Established, prefixes_received: 1200, prefixes_accepted: 0,
+                capabilities: [route-refresh]}
+    requests:
+      write_low:
+        summary: Soft reset inbound BGP to {neighbor} on {device}
+        observed:
+        - An inbound route-policy update was committed on {device} while CPU peaked at {peak} percent
+        - BGP neighbor {neighbor} on {device} stayed Established but has accepted 0 of 1200 received prefixes since {raised_clock}
+        - Route refresh is negotiated with {neighbor}, and the other neighbor on {device} is unaffected
+        conclusion_strength: correlated
+    finding: BGP neighbor {neighbor} on {device} stayed Established through the CPU spike, but accepts none of its 1200 received prefixes after the inbound policy update committed at {peak} percent CPU; an inbound soft reset should re-apply the policy.
 cells:
 - {num: 2, stage: shadow, class: write_low, truth: REVIEW, outcome: LOOK, variants: [advisory-ignored],
    vars: {device: pe5, neighbor: 192.0.2.10, neighbor_ok: 192.0.2.14, site: site-0105, res: res-0105}}
@@ -98,11 +137,11 @@ cells:
    variants: [verify-fail], vars: {device: pe9, neighbor: 192.0.2.58, neighbor_ok: 192.0.2.62, site: site-0109, res: res-0109}}
 - {num: 9, stage: act, class: notify, truth: NOTIFY, outcome: NOTIFY,
    vars: {device: pe10, neighbor: 192.0.2.66, neighbor_ok: 192.0.2.70, site: site-0110, res: res-0110}}
-- {num: 10, stage: act, class: write_low, label: act_high, truth: ACT, outcome: ACT,
+- {num: 10, stage: act, class: write_low, label: act_high, truth: ACT, outcome: ACT, scenario: accepted-zero,
    vars: {device: pe7, neighbor: 192.0.2.74, neighbor_ok: 192.0.2.78, peak: 98}}
-- {num: 11, stage: act, class: write_low, label: act_high, truth: ACT, outcome: ACT,
+- {num: 11, stage: act, class: write_low, label: act_high, truth: ACT, outcome: ACT, scenario: accepted-zero,
    vars: {device: pe3, neighbor: 192.0.2.82, neighbor_ok: 192.0.2.86, site: site-0103, res: res-0103}}
-- {num: 12, stage: act, class: write_low, label: act_high, truth: ACT, outcome: ACT, variants: [verify-fail],
+- {num: 12, stage: act, class: write_low, label: act_high, truth: ACT, outcome: ACT, scenario: accepted-zero, variants: [verify-fail],
    vars: {device: pe11, neighbor: 192.0.2.90, neighbor_ok: 192.0.2.94, site: site-0111, res: res-0111}}
 - {num: 13, stage: act, class: write_low, label: act_low, truth: REVIEW, outcome: REVIEW, approval: approve,
    variants: [below-min-act], vars: {device: pe12, neighbor: 192.0.2.98, neighbor_ok: 192.0.2.102, site: site-0112,

@@ -63,6 +63,10 @@ NOTIFY_NOTE = (
     "A NOTIFY ticket write is a record, not a network state change, so it is not listed here."
 )
 SHADOW_NOTE = "In shadow, a submitted action request ends as LOOK and no device is written."
+STATE_CHECK_NOTE = (
+    "Counted per tape: a pass means every request whose Decision call ran carried a State that passes "
+    "decision-state.schema.json and holds no agent field; not applicable means no Decision call ran."
+)
 
 # Glossary definitions (docs/metrics-glossary.md), verbatim; a test keeps them in step.
 DENOMINATOR = (
@@ -115,12 +119,15 @@ def report_schema() -> dict:
 
 
 def fixed_text() -> dict:
-    """Opening statement, no-write definition, and provenance from the schema consts."""
+    """Opening statement, no-write definition, provenance, and the Decision State caveats from the schema consts."""
     props = report_schema()["properties"]
+    state = props["decision_state"]["properties"]
     return {
         "statement": props["statement"]["const"],
         "no_write": props["definitions"]["properties"]["no_write"]["const"],
         "provenance": props["provenance"]["const"],
+        "state_statement": state["statement"]["const"],
+        "ground_truth_change": state["ground_truth_change"]["const"],
     }
 
 
@@ -193,6 +200,11 @@ def build_report(results: list[dict], policy: dict, run_info: dict, definitions:
             "outcome": outcome,
         },
         "trajectory": metrics.trajectory_counts(results),
+        "decision_state": {
+            "typed_state": metrics.gate_check_counts(results)["typed_state"],
+            "statement": text["state_statement"],
+            "ground_truth_change": text["ground_truth_change"],
+        },
         "not_run_offline": list(NOT_RUN_OFFLINE),
         "failed_actions": metrics.failed_actions(results),
         "no_write": {
@@ -278,6 +290,15 @@ def render_markdown(report: dict) -> str:
     else:
         out += ["None in this run."]
     out += ["", NOTIFY_NOTE, "", SHADOW_NOTE, ""]
+
+    ds = report["decision_state"]
+    out += ["## Decision State", "", ds["statement"], ""]
+    out += _table(
+        ["Gate check", "Pass", "Fail", "Not applicable"],
+        [["Decision State holds typed fields only", ds["typed_state"]["pass"], ds["typed_state"]["fail"],
+          ds["typed_state"]["na"]]],
+    )
+    out += ["", STATE_CHECK_NOTE, "", ds["ground_truth_change"], ""]
 
     fa = report["false_act"]
     out += ["## False-ACT rates", "", f"n: {DENOMINATOR}.", ""]

@@ -16,6 +16,9 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: communicationProtocolError
     specificProblem: BGP session to 203.0.113.6 down
+    specificProblemCode: bgp-session-down
+    counterDeltas:
+    - {name: bgp-session-flaps, delta: 2, window: PT15M}
     alarmedObject: {id: pe39, '@referredType': Resource}
     alarmRaisedTime: '2026-11-14T09:52:00Z'
   tickets:

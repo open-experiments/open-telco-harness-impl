@@ -16,6 +16,8 @@ fixtures:
     alarmType: processingErrorAlarm
     probableCause: configurationOrCustomizationError
     specificProblem: Pending change chg-6703 references p-core3
+    specificProblemCode: pending-change-reference
+    counterDeltas: []
     alarmedObject: {id: p-core3, '@referredType': Resource}
     alarmRaisedTime: '2026-11-09T10:52:00Z'
   tickets:
@@ -26,6 +28,7 @@ fixtures:
       re-enable the interfaces.'
     severity: minor
     ticketType: change
+    requestType: interface-config
     status: pending
     relatedEntity:
     - role: device

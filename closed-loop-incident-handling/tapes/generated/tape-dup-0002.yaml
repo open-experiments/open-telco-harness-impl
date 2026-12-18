@@ -16,6 +16,9 @@ fixtures:
     alarmType: equipmentAlarm
     probableCause: receiverFailure
     specificProblem: Optical receive power low on eth4
+    specificProblemCode: optical-rx-low
+    counterDeltas:
+    - {name: in-crc-errors, delta: 220, window: PT1M, interface: eth4}
     alarmedObject: {id: pe20, '@referredType': Resource}
     alarmRaisedTime: '2026-11-07T09:52:00Z'
   tickets:

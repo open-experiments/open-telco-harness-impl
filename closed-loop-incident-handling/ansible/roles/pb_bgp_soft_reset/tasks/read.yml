@@ -16,5 +16,8 @@
   ansible.builtin.set_fact:
     pb_bgp_soft_reset_read_back: >-
       {{ {'neighbor': pb_params.neighbor,
-          'neighbor_state': ((pb_bgp_soft_reset_state.json.bgp | default({})).neighbors | default({})).get(pb_params.neighbor, {}).state
-                            | default('missing')} }}
+          'neighbor_state': pb_bgp_soft_reset_neighbor.state | default('missing'),
+          'prefixes_accepted': pb_bgp_soft_reset_neighbor.prefixes_accepted | default(none)} }}
+  vars:
+    pb_bgp_soft_reset_neighbor: >-
+      {{ ((pb_bgp_soft_reset_state.json.bgp | default({})).neighbors | default({})).get(pb_params.neighbor, {}) }}

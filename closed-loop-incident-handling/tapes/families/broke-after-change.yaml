@@ -1,7 +1,12 @@
-# Family 6: a BGP session stayed down right after a prefix-list change.
+# Family 6: a BGP session misbehaves right after an inbound prefix-list change.
 # Pattern: look at the recent change first, and test the service afterwards.
-# Typical outcome: REVIEW (or ACT at the act stage) of a soft reset that makes
-# the router re-read the corrected policy. Fictitious.
+# Cells 2 and 3 (scenario accepted-zero, re-authored): the session
+# stays Established with route refresh negotiated, but accepts none of its
+# received prefixes because routes received before the change were not
+# re-evaluated; an inbound soft reset is the fix, so REVIEW, or ACT at the act
+# stage. Cell 1 keeps the session down: a soft reset does not fix a down
+# session (the soft-reset hold rule stops it), so it never expects ACT.
+# Fictitious.
 family: broke-after-change
 index: 6
 short: change
@@ -21,6 +26,8 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: communicationProtocolError
     specificProblem: BGP session to {neighbor} down
+    specificProblemCode: bgp-session-down
+    counterDeltas: [{name: bgp-prefixes-received, delta: -1850, window: PT15M}]
     alarmedObject: {id: '{device}', '@referredType': Resource}
     alarmRaisedTime: '{raised_time}'
   kpis:
@@ -57,6 +64,7 @@ change:
     description: Replace the stale prefix-list entry for 198.51.100.0/24 with the approved entry on {device}.
     severity: minor
     ticketType: change
+    requestType: routing-policy
     status: resolved
     relatedEntity:
     - {role: device, entity: {id: '{device}', '@referredType': Resource}, '@type': RelatedEntity}
@@ -75,16 +83,49 @@ requests:
     capability: router.bgp_soft_reset
     playbook_id: pb-bgp-soft-reset
     summary: Soft reset BGP neighbor {neighbor} on {device}
-    parameters: {device: '{device}', neighbor: '{neighbor}'}
+    parameters: {device: '{device}', neighbor: '{neighbor}', direction: inbound}
     observed:
     - Change {change} updated the prefix list on {device} at {change_clock}
     - BGP neighbor {neighbor} on {device} has been Idle since {raised_clock} and receives no prefixes
     - The change record shows the stale entry removed and the approved entry added
     conclusion_strength: correlated
 finding: BGP neighbor {neighbor} on {device} has been down since change {change} updated its prefix list; the change record is complete, so the session needs to re-read the policy.
+scenarios:
+  accepted-zero:
+    fixtures:
+      alarms:
+      - id: '{alarm}'
+        perceivedSeverity: major
+        alarmType: communicationsAlarm
+        probableCause: communicationProtocolError
+        specificProblem: BGP session to {neighbor} accepts 0 of 1850 received prefixes
+        specificProblemCode: bgp-prefixes-accepted-zero
+        counterDeltas: [{name: bgp-prefixes-accepted, delta: -1850, window: PT15M}]
+        alarmedObject: {id: '{device}', '@referredType': Resource}
+        alarmRaisedTime: '{raised_time}'
+      kpis:
+        '{device}':
+          pre: {bgp_prefixes_received: [1850, 1850, 1850, 1850], bgp_prefixes_accepted: [1850, 1850, 0, 0]}
+          post_action: {bgp_prefixes_received: [1850, 1850], bgp_prefixes_accepted: [1850, 1850]}
+      devices:
+        '{device}':
+          bgp:
+            neighbors:
+              '{neighbor}': {state: Established, prefixes_received: 1850, prefixes_accepted: 0,
+                capabilities: [route-refresh]}
+    requests:
+      write_low:
+        summary: Soft reset inbound BGP to {neighbor} on {device}
+        observed:
+        - Change {change} replaced the inbound prefix list on {device} at {change_clock}
+        - BGP neighbor {neighbor} on {device} is Established but has accepted 0 of 1850 received prefixes since {raised_clock}
+        - Route refresh is negotiated with {neighbor}, and the change record shows the approved entry added
+        conclusion_strength: correlated
+    finding: BGP neighbor {neighbor} on {device} stayed Established after change {change} replaced its inbound prefix list, but accepts none of its 1850 received prefixes; routes received before the change were not re-evaluated, so an inbound soft reset should re-apply the policy.
 cells:
 - {num: 1, stage: assist, class: write_low, truth: REVIEW, outcome: NOTIFY, variants: [recent-change]}
 - {num: 2, stage: recommend, class: write_low, label: act_high, truth: REVIEW, outcome: REVIEW, approval: approve,
-   variants: [recent-change], vars: {device: pe24, neighbor: 198.51.100.54, site: site-0624, res: res-0624}}
-- {num: 3, stage: act, class: write_low, label: act_high, truth: ACT, outcome: ACT, variants: [recent-change],
-   vars: {device: pe25, neighbor: 198.51.100.58, site: site-0625, res: res-0625}}
+   scenario: accepted-zero, variants: [recent-change],
+   vars: {device: pe24, neighbor: 198.51.100.54, site: site-0624, res: res-0624}}
+- {num: 3, stage: act, class: write_low, label: act_high, truth: ACT, outcome: ACT, scenario: accepted-zero,
+   variants: [recent-change], vars: {device: pe25, neighbor: 198.51.100.58, site: site-0625, res: res-0625}}

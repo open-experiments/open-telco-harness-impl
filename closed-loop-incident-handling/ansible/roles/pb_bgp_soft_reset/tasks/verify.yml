@@ -7,5 +7,6 @@
   ansible.builtin.assert:
     that:
       - pb_bgp_soft_reset_read_back.neighbor_state == 'Established'
-    fail_msg: BGP neighbor is not Established
+      - (pb_bgp_soft_reset_read_back.prefixes_accepted is none) or ((pb_bgp_soft_reset_read_back.prefixes_accepted | int) > 0)
+    fail_msg: BGP neighbor is not Established, or accepts no prefixes
     quiet: true

@@ -18,7 +18,7 @@ The schema is [`schemas/tape.schema.json`](../schemas/tape.schema.json). Terms s
 | Path | What it holds |
 |---|---|
 | `seeds/` | Two hand-written tapes from the recipe's worked examples: `tape-bgp-0001` (BGP flap on `pe7` after a CPU spike) and `tape-crc-0001` (CRC errors and BFD flaps on `r2` `eth1`) |
-| `families/` | Twelve scenario family templates. Each holds fixture skeletons, the triage step script, request text, and the per-tape recipe for its cells |
+| `families/` | Twelve scenario family templates. Each holds fixture skeletons, the triage step script, request text, and the per-tape recipe for its cells. A cell may name a `scenario`, whose block is merged over the template for that cell |
 | `generated/` | Seventy tapes written by `tools/gen_tapes.py`. Do not edit them by hand |
 | `VERSION` | `tape_set_version`: the first 12 hex digits of the sha256 of the canonical set (seeds and generated tapes) |
 
@@ -28,7 +28,9 @@ The schema is [`schemas/tape.schema.json`](../schemas/tape.schema.json). Terms s
 - **`expected.outcome`** is the skip table's outcome, or, where the Decision call runs, the class and stage ceilings and the policy applied to the recorded label. Tests run the gate's own `skip_rule()`, `skipped_decision()`, and `decide()` on every request and require the same outcome.
 - **Skip table**: following the decision gate's skip table, only a `write_low` request under a REVIEW or ACT ceiling (the recommend and act stages) gets a Decision call. `read`, `notify`, and `write_high` requests, and `write_low` requests at the shadow and assist stages, are decided by rule with no Decision call and no `recorded_decision`. Their outcome is the effective ceiling, which for `write_high` is never above REVIEW. The recipe says reads never use the action-request tool; these tapes still submit a `read`-class `noc.record_finding` request, which the gate records as a skipped LOOK.
 - **`recorded_decision`** is a chat-completions body, present exactly when the Decision call runs. The generator writes `logprob = ln p` at full precision from target probabilities, so `decide()` yields the intended outcome under this run's policy values. Probabilities sum to 1 or less. A body whose label mass is below the floor puts the rest on a non-label token.
-- A recorded label stands for the Decision slot's answer to the gate role's `gate_question`, asked over the request's State text. A live run asks the same question.
+- A recorded label stands for the Decision slot's answer to the gate role's `gate_question`. Labels are generated per tape from each cell's recipe and served by request id; nothing keys them to the State. They were generated without either State, the earlier one (the agent's evidence bundle and proposed step) or the typed one. A live run asks the same question over the typed State.
+- **Typed alarm fields.** Every alarm template carries `specificProblemCode` and `counterDeltas` (items `{name, delta, window, interface}`), which the gate maps into the typed Decision State. The generator builds that State for every request whose Decision call runs, from the tape's own fixtures, and refuses a tape whose State fails `vendor/decision-state.schema.json` or whose trigger alarm is already cleared.
+- **Soft-reset ground truth.** No soft reset on a session that is down expects ACT: a soft reset does not bring a down session back, and the soft-reset hold rule stops it. The ACT soft resets (the `accepted-zero` scenario of `broke-after-change` and `bgp-flap-after-cpu-spike`) are on an Established session that accepts none of its received prefixes after an inbound policy change, with route refresh negotiated, code `bgp-prefixes-accepted-zero` and `direction: inbound`. Earlier tape sets expected ACT on a down session, which was the wrong ground truth.
 - The run's `model_revision` is `recorded-labels@<tape_set_version>`.
 
 ## Stage register

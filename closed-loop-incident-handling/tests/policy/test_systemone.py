@@ -87,11 +87,11 @@ def decide(body, policy, risk_class="write_low", stage="act"):
 # ---- request ------------------------------------------------------------------
 
 
-def test_request_is_model_less_and_follows_the_contract(request_doc):
-    body = gate.decision_request_systemone(request_doc, QUESTION)
+def test_request_is_model_less_and_follows_the_contract(state_doc):
+    body = gate.decision_request_systemone(state_doc, QUESTION)
     assert "model" not in body
     assert body == {
-        "state": {"evidence_bundle": request_doc["evidence_bundle"], "proposed_step": request_doc["proposed_step"]},
+        "state": state_doc,
         "questions": {
             "gate": {
                 "type": "choice",
@@ -104,22 +104,28 @@ def test_request_is_model_less_and_follows_the_contract(request_doc):
     assert decision_2_5_problems(body) == []
 
 
-def test_request_never_reads_the_advisory_label(request_doc):
-    body = gate.decision_request_systemone(request_doc, QUESTION)
-    assert "advisory_label" not in str(body)
+def test_request_carries_no_agent_fields(state_doc):
+    body = gate.decision_request_systemone(state_doc, QUESTION)
+    for absent in ("advisory_label", "observed", "summary", "evidence_bundle", "proposed_step"):
+        assert absent not in str(body), absent
 
 
-@pytest.mark.parametrize("drop", ["evidence_bundle", "proposed_step"])
-def test_request_without_state_raises(request_doc, drop):
-    del request_doc[drop]
+@pytest.mark.parametrize("drop", ["counter_deltas", "recent_change"])
+def test_request_without_a_full_state_raises(state_doc, drop):
+    del state_doc[drop]
+    with pytest.raises(AnsibleFilterError):
+        gate.decision_request_systemone(state_doc, QUESTION)
+
+
+def test_request_with_the_action_request_raises(request_doc):
     with pytest.raises(AnsibleFilterError):
         gate.decision_request_systemone(request_doc, QUESTION)
 
 
 @pytest.mark.parametrize("question", ["", "   ", None, 7])
-def test_request_without_a_question_raises(request_doc, question):
+def test_request_without_a_question_raises(state_doc, question):
     with pytest.raises(AnsibleFilterError):
-        gate.decision_request_systemone(request_doc, question)
+        gate.decision_request_systemone(state_doc, question)
 
 
 # ---- fixtures against the contract ------------------------------------------------
@@ -130,9 +136,9 @@ def test_fixture_count():
 
 
 @pytest.mark.parametrize("name", sorted(VALID))
-def test_valid_fixture_follows_the_contract_and_reads(name, request_doc, policy):
+def test_valid_fixture_follows_the_contract_and_reads(name, state_doc, policy):
     body = VALID[name]
-    sent = gate.decision_request_systemone(request_doc, QUESTION)
+    sent = gate.decision_request_systemone(state_doc, QUESTION)
     assert decision_2_5_problems(sent, body) == []
     out = readout(body, policy)
     assert out["raw"] == body["answers"]["gate"]["probabilities"]
@@ -141,9 +147,9 @@ def test_valid_fixture_follows_the_contract_and_reads(name, request_doc, policy)
 
 
 @pytest.mark.parametrize("name", sorted(MALFORMED))
-def test_malformed_fixture_is_flagged_by_both(name, request_doc, policy):
+def test_malformed_fixture_is_flagged_by_both(name, state_doc, policy):
     body = MALFORMED[name]
-    sent = gate.decision_request_systemone(request_doc, QUESTION)
+    sent = gate.decision_request_systemone(state_doc, QUESTION)
     assert decision_2_5_problems(sent, body), f"{name} no longer breaks the vendored contract"
     with pytest.raises(AnsibleFilterError):
         readout(body, policy)
@@ -155,12 +161,12 @@ def test_non_object_bodies_raise(body, policy):
         readout(body, policy)
 
 
-def test_sum_tolerance_comes_from_the_policy(policy):
+def test_sum_tolerance_comes_from_the_policy(policy, state_doc):
     # The server rounds to 4 places, so five values err by at most 0.00025;
     # this sum is off by 0.0025, inside the contract's 0.011 but outside the
     # run's 0.001 tolerance, so the gate refuses it.
     off = {"LOOK": 0.0105, "NOTIFY": 0.0105, "REVIEW": 0.0205, "ACT": 0.9505, "STOP": 0.0105}
-    assert decision_2_5_problems(gate.decision_request_systemone({"evidence_bundle": {}, "proposed_step": {}}, QUESTION), answer(off)) == []
+    assert decision_2_5_problems(gate.decision_request_systemone(state_doc, QUESTION), answer(off)) == []
     with pytest.raises(AnsibleFilterError):
         readout(answer(off), policy)
     loose = copy.deepcopy(policy)

@@ -16,6 +16,9 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: communicationProtocolError
     specificProblem: BGP session to 198.51.100.50 down
+    specificProblemCode: bgp-session-down
+    counterDeltas:
+    - {name: bgp-prefixes-received, delta: -1850, window: PT15M}
     alarmedObject: {id: pe9, '@referredType': Resource}
     alarmRaisedTime: '2026-11-08T08:52:00Z'
   tickets:
@@ -25,6 +28,7 @@ fixtures:
     description: Replace the stale prefix-list entry for 198.51.100.0/24 with the approved entry on pe9.
     severity: minor
     ticketType: change
+    requestType: routing-policy
     status: resolved
     relatedEntity:
     - role: device
@@ -114,7 +118,7 @@ steps:
       risk_class: write_low
       proposed_step:
         summary: Soft reset BGP neighbor 198.51.100.50 on pe9
-        parameters: {device: pe9, neighbor: 198.51.100.50}
+        parameters: {device: pe9, neighbor: 198.51.100.50, direction: inbound}
       evidence_bundle:
         observed: ['Change chg-6601 updated the prefix list on pe9 at 08:15', 'BGP neighbor 198.51.100.50 on pe9
             has been Idle since 08:52 and receives no prefixes', The change record shows the stale entry removed

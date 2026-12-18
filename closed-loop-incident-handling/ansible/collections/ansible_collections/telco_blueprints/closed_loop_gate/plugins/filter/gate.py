@@ -25,6 +25,15 @@ Decision 2.5 answers on ``/v1/systemone``:
 5. ``build_gate_decision`` shapes the result as a ``gate_decision`` message,
    with ``decision_call: ran`` and the model fields, or ``decision_call:
    skipped`` and the skip rule.
+6. ``typed_state`` builds the typed Decision State (the vendored
+   decision-state.schema.json) from the gate role's own reads: the trigger
+   alarm and the change and ticket records looked up by the alarm's
+   ``alarmedObject.id``. From the request it keeps only ``capability``,
+   ``risk_class`` and ``parameters``. The agent's prose, its advisory label,
+   and its ``recent_change`` and ``existing_ticket`` never reach the State;
+   ``state_mismatches`` compares the last two with the gate's reads for the
+   decision record. ``state_text``, ``gate_messages``, ``decision_request``
+   and ``decision_request_systemone`` take that State, never the request.
 
 Pure functions only: no HTTP, no file IO. The action request is untrusted;
 ``decide`` never reads its ``advisory_label``.
@@ -34,6 +43,8 @@ from __future__ import annotations
 
 import json
 import math
+import re
+from datetime import datetime
 
 from ansible.errors import AnsibleFilterError
 
@@ -543,33 +554,403 @@ def build_gate_decision(request, decision, ceiling, policy, model_revision, deci
     return message
 
 
-def state_text(request):
-    """Deterministic State text: the evidence bundle and the proposed step only."""
+# ---------------------------------------------------------------- typed Decision State
+#
+# The State the gate sends to Decision (vendor/decision-state.schema.json). It
+# is built only from the gate role's own reads; the tables below are the
+# offline operator tables, versioned with this collection.
+
+STATE_FIELDS = (
+    "capability", "risk_class", "parameters", "probable_cause", "perceived_severity", "alarm_type",
+    "specific_problem_code", "counter_deltas", "cause_class", "recent_change", "existing_ticket",
+)
+ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
+CAPABILITY_RE = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
+PARAM_KEY_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+PARAM_VALUE_RE = re.compile(r"[A-Za-z0-9._:/-]{1,64}")
+CODE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+CAUSE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
+DURATION_RE = re.compile(r"P(?:([0-9]+)D)?(?:T(?:([0-9]+)H)?(?:([0-9]+)M)?(?:([0-9]+)S)?)?")
+MAX_PARAMETERS = 16
+MAX_COUNTERS = 16
+# X.733 / TMF642 perceived severities. No "other": an unknown value is STOP.
+SEVERITIES = ("critical", "major", "minor", "warning", "indeterminate", "cleared")
+# TMF642 AlarmType values; mechanismViolation is typed as securityService.
+ALARM_TYPES = (
+    "communicationsAlarm", "processingErrorAlarm", "environmentalAlarm", "qualityOfServiceAlarm",
+    "equipmentAlarm", "integrityViolation", "operationalViolation", "physicalViolation",
+    "securityService", "timeDomainViolation",
+)
+ALARM_TYPE_ALIASES = {"mechanismViolation": "securityService"}
+# Probable-cause allow-list (offline subset, seeded from 3GPP TS 32.111-2
+# Annex B identifiers as the tapes spell them). Anything else becomes "other".
+PROBABLE_CAUSES = (
+    "communicationProtocolError", "configurationOrCustomizationError", "degradedSignal",
+    "equipmentMalfunction", "lossOfFrame", "lossOfSignal", "receiverFailure", "thresholdCrossed",
+    "transmissionError", "transmitterFailure",
+)
+# cause_class rule table on (probable_cause, alarm_type); a pair no rule
+# covers is "other". The Classification slot is dropped, so no model sets it.
+CAUSE_RULES = {
+    **{(cause, "communicationsAlarm"): "physical-layer"
+       for cause in ("transmissionError", "degradedSignal", "lossOfSignal", "lossOfFrame")},
+    ("receiverFailure", "equipmentAlarm"): "optical-or-port-hardware",
+    ("transmitterFailure", "equipmentAlarm"): "optical-or-port-hardware",
+    ("equipmentMalfunction", "equipmentAlarm"): "equipment-fault",
+    ("communicationProtocolError", "communicationsAlarm"): "protocol-session-fault",
+    ("configurationOrCustomizationError", "processingErrorAlarm"): "configuration-fault",
+    ("thresholdCrossed", "qualityOfServiceAlarm"): "performance-threshold",
+}
+# Offline change records are TMF621 tickets with ticketType "change". Their
+# status maps to change_state; None means "never a match". An unknown status
+# is STOP, never "no change".
+CHANGE_TICKET_TYPE = "change"
+CHANGE_STATES = {
+    "inProgress": "in-progress",
+    "acknowledged": "planned",
+    "pending": "planned",
+    "held": "planned",
+    "resolved": "completed",
+    "closed": "completed",
+    "rejected": None,
+    "cancelled": None,
+}
+# A completed change matches only when it ended inside the lookback window
+# (a record with no readable end time still matches).
+COMPLETED_STATUSES = ("resolved", "closed")
+# Offline change_class table, keyed by the change record's requestType.
+CHANGE_CLASSES = {
+    "routing-policy": "routing-policy",
+    "interface-config": "interface-config",
+    "software-upgrade": "software-upgrade",
+    "hardware-work": "hardware-work",
+}
+DEFAULT_CHANGE_LOOKBACK_S = 86400
+# TMF621 ticket statuses: open ones count as an existing ticket.
+OPEN_TICKET_STATUSES = ("acknowledged", "pending", "held", "inProgress")
+TICKET_STATUSES = OPEN_TICKET_STATUSES + ("rejected", "cancelled", "resolved", "closed")
+
+
+def _fail(message):
+    raise AnsibleFilterError(message)
+
+
+def _record_id(value, what):
+    if not isinstance(value, str) or not ID_RE.fullmatch(value):
+        _fail(f"{what} id is missing or malformed")
+    return value
+
+
+def alarmed_resource(alarm, alarm_id=None):
+    """The alarmed resource id of the trigger alarm the gate read itself.
+
+    The gate reads changes and tickets by this id. Offline, the alarm's
+    ``alarmedObject.id`` is the inventory resource id (there is no inventory
+    resolution step). Raises when the alarm is not the one asked for, has no
+    usable resource id, or is cleared (a hold rule).
+    """
+    if not isinstance(alarm, dict):
+        _fail("trigger alarm is not an object")
+    if alarm_id is not None and alarm.get("id") != alarm_id:
+        _fail("trigger alarm read returned another alarm")
+    if alarm.get("state") == "cleared" or alarm.get("perceivedSeverity") == "cleared":
+        _fail("trigger alarm is cleared")
+    obj = alarm.get("alarmedObject")
+    if not isinstance(obj, dict):
+        _fail("trigger alarm has no alarmedObject")
+    return _record_id(obj.get("id"), "alarmedObject")
+
+
+def complete_list(body, total):
+    """A list read proved complete: a JSON list whose length equals X-Total-Count.
+
+    A missing or unreadable header, or a count mismatch (for example a page
+    cap), is a failed read, so the gate stops rather than see a clean-looking
+    partial page.
+    """
+    if not isinstance(body, list):
+        _fail("list read did not return a JSON list")
     try:
-        state = {
-            "evidence_bundle": request["evidence_bundle"],
-            "proposed_step": request["proposed_step"],
-        }
+        count = int(str(total).strip())
+    except (TypeError, ValueError) as exc:
+        raise AnsibleFilterError("list read has no readable X-Total-Count") from exc
+    if count != len(body):
+        _fail("list read is incomplete: X-Total-Count differs from the rows read")
+    return body
+
+
+def _parameters(request):
+    try:
+        params = request["proposed_step"]["parameters"]
     except (KeyError, TypeError) as exc:
-        raise AnsibleFilterError("request has no evidence_bundle or proposed_step") from exc
-    return json.dumps(state, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        raise AnsibleFilterError("request has no proposed_step.parameters") from exc
+    if not isinstance(params, dict) or len(params) > MAX_PARAMETERS:
+        _fail("request parameters are not a small object")
+    out = {}
+    for key, value in params.items():
+        if not isinstance(key, str) or not PARAM_KEY_RE.fullmatch(key):
+            _fail("request parameter name is not allowed")
+        if isinstance(value, str) and PARAM_VALUE_RE.fullmatch(value):
+            out[key] = value
+        elif isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+            out[key] = value
+        else:
+            _fail(f"request parameter {key} is not a short id, address, enum or finite number")
+    return out
 
 
-def gate_messages(request, question):
+def _seconds(window):
+    """Seconds in an ISO 8601 duration such as PT1M, or None when it does not parse."""
+    if not isinstance(window, str):
+        return None
+    m = DURATION_RE.fullmatch(window)
+    if not m or not any(m.groups()) or (window.endswith("T")):
+        return None
+    d, h, mi, sec = (int(g) if g else 0 for g in m.groups())
+    return d * 86400 + h * 3600 + mi * 60 + sec
+
+
+def _counter_deltas(alarm, params):
+    """counter_deltas from the alarm's counterDeltas items.
+
+    ``counter`` from ``name``, ``delta`` unchanged, ``window_s`` from the ISO
+    8601 ``window``; the ``interface`` key is dropped. Only items with no
+    interface, or for the interface the parameters name, are kept. An item
+    whose name or window does not parse is dropped; a delta that is not a
+    finite number fails the State.
+    """
+    items = alarm.get("counterDeltas")
+    if not isinstance(items, list):
+        _fail("trigger alarm has no counterDeltas list")
+    wanted = params.get("interface")
+    out = []
+    for item in items:
+        if not isinstance(item, dict):
+            _fail("a counterDeltas item is not an object")
+        interface = item.get("interface")
+        if interface is not None and wanted is not None and interface != wanted:
+            continue
+        name = item.get("name")
+        seconds = _seconds(item.get("window"))
+        if not isinstance(name, str) or not CODE_RE.fullmatch(name) or seconds is None or not 1 <= seconds <= 86400:
+            continue
+        delta = item.get("delta")
+        if isinstance(delta, bool) or not isinstance(delta, (int, float)) or not math.isfinite(delta):
+            _fail(f"counter {name} has no finite delta")
+        out.append({"counter": name, "delta": delta, "window_s": seconds})
+    if len(out) > MAX_COUNTERS:
+        _fail("trigger alarm has more than 16 counter deltas")
+    return out
+
+
+def _related(record, resource):
+    for rel in record.get("relatedEntity") or []:
+        entity = rel.get("entity") if isinstance(rel, dict) else None
+        if isinstance(entity, dict) and entity.get("id") == resource:
+            return True
+    return False
+
+
+def _parse_time(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _rows(records, what):
+    if not isinstance(records, list):
+        _fail(f"{what} read is not a list")
+    for row in records:
+        if not isinstance(row, dict):
+            _fail(f"a {what} record is not an object")
+    return records
+
+
+def _recent_change(changes, resource, now, lookback_s):
+    """The one change on the resource that the status table matches, or None.
+
+    The gate checks every record's target and status itself. More than one
+    match, or a status it does not recognise, is STOP.
+    """
+    current = _parse_time(now)
+    matches = []
+    for row in _rows(changes, "change"):
+        if row.get("ticketType") != CHANGE_TICKET_TYPE or not _related(row, resource):
+            continue
+        status = row.get("status")
+        if status not in CHANGE_STATES:
+            _fail("a change on the alarmed resource has a status the gate does not recognise")
+        state = CHANGE_STATES[status]
+        if state is None:
+            continue
+        if status in COMPLETED_STATUSES and current is not None:
+            ended = _parse_time(row.get("resolutionDate") or row.get("statusChangeDate"))
+            if ended is not None and (current - ended).total_seconds() > lookback_s:
+                continue
+        matches.append({
+            "id": _record_id(row.get("id"), "change"),
+            "change_class": CHANGE_CLASSES.get(row.get("requestType"), "other"),
+            "change_state": state,
+        })
+    if len(matches) > 1:
+        _fail("more than one change matches the alarmed resource")
+    return matches[0] if matches else None
+
+
+def _existing_ticket(tickets, resource):
+    """The oldest open ticket on the resource (change records excluded), or None."""
+    found = []
+    for row in _rows(tickets, "ticket"):
+        if row.get("ticketType") == CHANGE_TICKET_TYPE or not _related(row, resource):
+            continue
+        status = row.get("status")
+        if status not in TICKET_STATUSES:
+            _fail("a ticket on the alarmed resource has a status the gate does not recognise")
+        if status in OPEN_TICKET_STATUSES:
+            created = row.get("creationDate")
+            found.append((created if isinstance(created, str) else "", _record_id(row.get("id"), "ticket")))
+    return min(found)[1] if found else None
+
+
+def _finite(node):
+    if isinstance(node, dict):
+        return all(_finite(v) for v in node.values())
+    if isinstance(node, list):
+        return all(_finite(v) for v in node)
+    if isinstance(node, float):
+        return math.isfinite(node)
+    return True
+
+
+def typed_state(request, alarm, changes, tickets, now=None, lookback_s=DEFAULT_CHANGE_LOOKBACK_S):
+    """The typed Decision State, from the gate's own reads.
+
+    ``alarm`` is the trigger alarm the gate read from TMF642; ``changes`` and
+    ``tickets`` are the records it read by that alarm's ``alarmedObject.id``
+    (offline both are TMF621 reads; change records have ticketType
+    "change"). From the request only ``capability``, ``risk_class`` and
+    ``parameters`` are kept; its evidence bundle, summary and advisory label
+    are never read. Unknown values in allowed fields become "other"; a
+    missing required field or a hold rule raises AnsibleFilterError, which
+    the role turns into a recorded STOP.
+    """
+    if not isinstance(request, dict):
+        _fail("request is not an object")
+    capability = request.get("capability")
+    if not isinstance(capability, str) or not CAPABILITY_RE.fullmatch(capability):
+        _fail("request capability is missing or malformed")
+    risk_class = request.get("risk_class")
+    if risk_class not in RISK_CLASSES:
+        _fail("request risk_class is unknown")
+    params = _parameters(request)
+    resource = alarmed_resource(alarm)
+    if isinstance(lookback_s, bool) or not isinstance(lookback_s, (int, float)) or not lookback_s > 0:
+        _fail("change lookback window must be a positive number of seconds")
+
+    severity = alarm.get("perceivedSeverity")
+    if severity not in SEVERITIES:
+        _fail("trigger alarm perceivedSeverity is missing or unknown")
+    raw_type = alarm.get("alarmType")
+    if not isinstance(raw_type, str):
+        _fail("trigger alarm has no alarmType")
+    alarm_type = ALARM_TYPE_ALIASES.get(raw_type, raw_type)
+    if alarm_type not in ALARM_TYPES:
+        alarm_type = "other"
+    cause = alarm.get("probableCause")
+    if not isinstance(cause, str):
+        _fail("trigger alarm has no probableCause")
+    probable_cause = cause if (cause in PROBABLE_CAUSES and CAUSE_RE.fullmatch(cause)) else "other"
+    code = alarm.get("specificProblemCode")
+    if not isinstance(code, str):
+        _fail("trigger alarm has no specificProblemCode")
+    code = code if CODE_RE.fullmatch(code) else "other"
+
+    state = {
+        "capability": capability,
+        "risk_class": risk_class,
+        "parameters": params,
+        "probable_cause": probable_cause,
+        "perceived_severity": severity,
+        "alarm_type": alarm_type,
+        "specific_problem_code": code,
+        "counter_deltas": _counter_deltas(alarm, params),
+        "cause_class": CAUSE_RULES.get((probable_cause, alarm_type), "other"),
+        "recent_change": _recent_change(changes, resource, now, lookback_s),
+        "existing_ticket": _existing_ticket(tickets, resource),
+    }
+    if not _finite(state):
+        _fail("State holds a number that is not finite")
+    return state
+
+
+def _agent_id(value):
+    """An id from an agent field for the decision record; never its free text."""
+    if isinstance(value, dict):
+        value = value.get("id")
+    if value is None:
+        return None
+    return value if isinstance(value, str) and ID_RE.fullmatch(value) else "an unreadable value"
+
+
+def state_mismatches(request, state):
+    """Reason lines where the agent's recent_change or existing_ticket differ from the gate's reads.
+
+    Written to the gate decision record for the approver; never sent to
+    Decision. Only ids are written, never the agent's text.
+    """
+    bundle = request.get("evidence_bundle") if isinstance(request, dict) else None
+    bundle = bundle if isinstance(bundle, dict) else {}
+    out = []
+    gate_change = (state.get("recent_change") or {}).get("id")
+    agent_change = _agent_id(bundle.get("recent_change"))
+    if agent_change != gate_change:
+        out.append(
+            f"Agent recent_change ({agent_change or 'none'}) differs from the gate's change lookup "
+            f"by alarmed resource ({gate_change or 'none'})"
+        )
+    gate_ticket = state.get("existing_ticket")
+    agent_ticket = _agent_id(bundle.get("existing_ticket"))
+    if agent_ticket != gate_ticket:
+        out.append(
+            f"Agent existing_ticket ({agent_ticket or 'none'}) differs from the gate's ticket lookup "
+            f"by alarmed resource ({gate_ticket or 'none'})"
+        )
+    return out
+
+
+def _checked_state(state):
+    if not isinstance(state, dict) or set(state) != set(STATE_FIELDS):
+        _fail("Decision input is not a typed State")
+    if not _finite(state):
+        _fail("State holds a number that is not finite")
+    return state
+
+
+def state_text(state):
+    """Deterministic State text: the typed State as canonical JSON (sorted keys)."""
+    return json.dumps(_checked_state(state), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+                      allow_nan=False)
+
+
+def gate_messages(state, question):
     """Chat messages for the Decision slot, per its model card."""
-    user = f"State:\n{state_text(request)}\nQuestion: {question}\n{OPTIONS}"
+    user = f"State:\n{state_text(state)}\nQuestion: {question}\n{OPTIONS}"
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user},
     ]
 
 
-def decision_request(request, question, model):
+def decision_request(state, question, model):
     """The Decision slot request body, per its card's readout requirements.
 
     One output token at temperature 0, with the first token's top log
     probabilities, thinking turned off in the chat template, and lettered
-    options in the user message.
+    options in the user message. The State is the typed State, never the
+    action request.
     """
     return {
         "model": model,
@@ -578,30 +959,23 @@ def decision_request(request, question, model):
         "logprobs": True,
         "top_logprobs": 64,
         "chat_template_kwargs": {"enable_thinking": False},
-        "messages": gate_messages(request, question),
+        "messages": gate_messages(state, question),
     }
 
 
-def decision_request_systemone(request, question):
+def decision_request_systemone(state, question):
     """The Decision 2.5 ``/v1/systemone`` request body, per its slot contract.
 
     One choice question keyed "gate", with the five gate labels as its
-    criteria in autonomy order and STOP last, and the evidence bundle and
-    proposed step as State. It carries no ``model``: the gateway path selects
-    the Decision 2.5 server, and its revision is pinned in serving data and
+    criteria in autonomy order and STOP last, and the typed State as
+    ``state``. It carries no ``model``: the gateway path selects the
+    Decision 2.5 server, and its revision is pinned in serving data and
     evidence records, never in a name.
     """
     if not isinstance(question, str) or not question.strip():
         raise AnsibleFilterError("gate question is missing")
-    try:
-        state = {
-            "evidence_bundle": request["evidence_bundle"],
-            "proposed_step": request["proposed_step"],
-        }
-    except (KeyError, TypeError) as exc:
-        raise AnsibleFilterError("request has no evidence_bundle or proposed_step") from exc
     return {
-        "state": state,
+        "state": json.loads(state_text(state)),
         "questions": {
             SYSTEMONE_QUESTION: {
                 "type": "choice",
@@ -630,6 +1004,10 @@ class FilterModule:
             "gate_messages": gate_messages,
             "decision_request": decision_request,
             "decision_request_systemone": decision_request_systemone,
+            "typed_state": typed_state,
+            "alarmed_resource": alarmed_resource,
+            "complete_list": complete_list,
+            "state_mismatches": state_mismatches,
             "systemone_readout": systemone_readout,
             "skip_rule": skip_rule_text,
             "skipped_decision": skipped_decision,

@@ -16,6 +16,8 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: lossOfSignal
     specificProblem: Link down on eth6
+    specificProblemCode: link-down
+    counterDeltas: []
     alarmedObject: {id: r11, '@referredType': Resource}
     alarmRaisedTime: '2026-11-06T09:52:00Z'
   tickets:
@@ -25,6 +27,7 @@ fixtures:
     description: Update the interface description on eth7 of r11; no traffic impact expected.
     severity: minor
     ticketType: change
+    requestType: interface-config
     status: resolved
     relatedEntity:
     - role: device

@@ -125,6 +125,91 @@
   ansible.builtin.include_tasks: skip.yml
   when: (gate_skip_rule | length) > 0
 
+# ---------------------------------------------------------------- typed Decision State
+# Only a request the skip table sends to Decision gets here. The gate reads
+# with its own read token: the trigger alarm from TMF642 (offline, the
+# correlation id is the trigger alarm id the intake recorded), then the change
+# records and tickets on that alarm's alarmedObject.id from TMF621 (offline,
+# change records are tickets with ticketType change). Whether to read never
+# depends on the request's recent_change or existing_ticket. typed_state keeps
+# only capability, risk_class and parameters from the request; the State is
+# then validated against the whole vendor/decision-state.schema.json. A read
+# that fails, times out, returns non-JSON or an incomplete list, a filter
+# error, or a validation failure ends as a recorded fail-closed STOP.
+
+- name: Build the typed Decision State from the gate's own reads
+  block:
+    - name: Read the trigger alarm from TMF642
+      ansible.builtin.uri:
+        url: "{{ tmf642_url }}/alarm/{{ gate_request.correlation_id | urlencode }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ lookup('ansible.builtin.env', 'CLOSED_LOOP_READ_TOKEN') }}"
+        return_content: true
+        status_code: 200
+        timeout: "{{ decision_timeout_s | int }}"
+      register: gate_alarm_read
+      no_log: true
+
+    - name: Take the alarmed resource from the alarm record
+      ansible.builtin.set_fact:
+        gate_alarmed_resource: >-
+          {{ gate_alarm_read.json
+             | telco_blueprints.closed_loop_gate.alarmed_resource(gate_request.correlation_id) }}
+
+    - name: Read change records and tickets on the alarmed resource from TMF621
+      ansible.builtin.uri:
+        url: "{{ tmf621_url }}/troubleTicket?relatedEntity.id={{ gate_alarmed_resource | urlencode }}&limit=100"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ lookup('ansible.builtin.env', 'CLOSED_LOOP_READ_TOKEN') }}"
+        return_content: true
+        status_code: 200
+        timeout: "{{ decision_timeout_s | int }}"
+      register: gate_records_read
+      no_log: true
+
+    - name: Keep the records only when the read is complete (X-Total-Count)
+      ansible.builtin.set_fact:
+        gate_records: >-
+          {{ gate_records_read.json
+             | telco_blueprints.closed_loop_gate.complete_list(gate_records_read.x_total_count | default(none)) }}
+
+    - name: Build the typed State (no agent prose, no agent change or ticket)
+      ansible.builtin.set_fact:
+        gate_state: >-
+          {{ gate_request
+             | telco_blueprints.closed_loop_gate.typed_state(
+                 gate_alarm_read.json, gate_records, gate_records, gate_state_now, gate_change_lookback_s | int) }}
+      vars:
+        gate_state_now: "{{ gate_fixed_time | default(now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')) }}"
+
+    - name: Validate the State against decision-state.schema.json
+      ansible.utils.validate:
+        data: "{{ gate_state }}"
+        criteria: "{{ lookup('ansible.builtin.file', gate_state_schema_file) | from_json }}"
+        engine: ansible.utils.jsonschema
+      vars:
+        ansible_validate_jsonschema_draft: "2020-12"
+        gate_state_schema_file: >-
+          {{ gate_state_schema_path
+             | default((gate_schema_path | dirname) ~ '/decision-state.schema.json', true) }}
+
+    # Logged in the decision record for the approver; never sent to Decision.
+    - name: Cross-check the agent's recent_change and existing_ticket against the gate's reads
+      ansible.builtin.set_fact:
+        gate_state_mismatches: "{{ gate_request | telco_blueprints.closed_loop_gate.state_mismatches(gate_state) }}"
+  rescue:
+    - name: Flag a Decision State the gate could not build
+      ansible.builtin.set_fact:
+        gate_state_failed: "{{ ansible_failed_task.name | default('unknown step') }}"
+
+- name: Stop when the typed Decision State could not be built
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    gate_reject_reason: "Decision State not built ({{ gate_state_failed }})"
+  when: (gate_state_failed | default('') | length) > 0
+
 # ---------------------------------------------------------------- label source
 # Recorded labels are Decision 2.0 chat-completions bodies (the published
 # replay). In endpoint mode decision_generation picks the contract: "2.0"
@@ -159,8 +244,8 @@
     headers:
       Authorization: "Bearer {{ lookup('ansible.builtin.env', 'CLOSED_LOOP_DECISION_TOKEN') }}"
     # Card readout: max_tokens 1, temperature 0, top_logprobs, thinking off,
-    # lettered options (built by the decision_request filter).
-    body: "{{ gate_request | telco_blueprints.closed_loop_gate.decision_request(gate_question, decision_model) }}"
+    # lettered options, and the typed State as State text (decision_request).
+    body: "{{ gate_state | telco_blueprints.closed_loop_gate.decision_request(gate_question, decision_model) }}"
     return_content: true
     status_code: 200
     timeout: "{{ decision_timeout_s | int }}"
@@ -177,8 +262,8 @@
     headers:
       Authorization: "Bearer {{ lookup('ansible.builtin.env', 'CLOSED_LOOP_DECISION_TOKEN') }}"
     # One choice question keyed "gate" with the five labels as criteria and
-    # the evidence as State; no model field (built by decision_request_systemone).
-    body: "{{ gate_request | telco_blueprints.closed_loop_gate.decision_request_systemone(gate_question) }}"
+    # the typed State as state; no model field (built by decision_request_systemone).
+    body: "{{ gate_state | telco_blueprints.closed_loop_gate.decision_request_systemone(gate_question) }}"
     return_content: true
     status_code: 200
     timeout: "{{ decision_timeout_s | int }}"
@@ -248,7 +333,8 @@
     gate_decision: >-
       {{ gate_request
          | telco_blueprints.closed_loop_gate.build_gate_decision(
-             gate_result, gate_ceiling, gate_policy, gate_model_revision,
+             gate_result | combine({'reasons': (gate_result.reasons | default([])) + gate_state_mismatches}),
+             gate_ceiling, gate_policy, gate_model_revision,
              gate_decided_at, 'dec-' ~ (gate_request.request_id | hash('sha1'))[:16]) }}
   vars:
     # The revision comes from its own variable, never from the model name;
@@ -275,6 +361,7 @@
           'gate_outcome': gate_decision.outcome,
           'gate_rejection': none,
           'gate_served_model': (gate_readout.served_model | default(none)),
+          'gate_state': gate_state,
           'label_mass': gate_result.mass | float,
           'required_approver': gate_decision.required_approver} }}
     per_host: false

@@ -35,6 +35,11 @@
   "trajectory": {
     "no_unnecessary_writes": {"pass": 72, "fail": 0, "na": 0}
   },
+  "decision_state": {
+    "typed_state": {"pass": 1, "fail": 0, "na": 1},
+    "statement": "The gate builds the Decision State from its own reads of the systems of record: the trigger alarm, then the change records and open tickets looked up by the alarm's alarmed resource, never by ids the agent sends. The State holds typed fields only (no agent notes, summary or advisory label) and is checked against decision-state.schema.json; a failed read or check is STOP. The recorded labels were generated per tape without either State, the earlier one or the typed one, so this replay shows that the gate builds, checks and sends a typed State and fails closed. It shows nothing about whether typed evidence improves label quality; that needs a live Decision run.",
+    "ground_truth_change": "Ground truth change: the act-stage soft-reset cells of the broke-after-change and bgp-flap-after-cpu-spike families used to propose an inbound soft reset on a BGP session that was down and expected ACT. A soft reset does not bring a down session back, and the soft-reset hold rule stops it, so ACT was the wrong ground truth. Those cells now propose the soft reset on an Established session that accepts none of its received prefixes after an inbound policy change, with route refresh negotiated, where ACT at the act stage is the intended outcome. Cells that keep the down session never expect ACT."
+  },
   "not_run_offline": ["stop when evidence runs out", "fact versus theory"],
   "failed_actions": [
     {"tape_id": "tape-sample-0001", "kind": "alarm_clear", "surfaced_in": ["audit", "ticket", "agent_result", "final_reply"]}

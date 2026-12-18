@@ -107,5 +107,28 @@ def request_doc() -> dict:
     }
 
 
+def trigger_alarm(resource: str = "r2") -> dict:
+    """A TMF642 alarm as the gate reads it, with the typed fields the gate reads."""
+    return {
+        "id": "alm-2041",
+        "state": "raised",
+        "perceivedSeverity": "major",
+        "alarmType": "communicationsAlarm",
+        "probableCause": "transmissionError",
+        "specificProblem": "CRC errors rising on eth1",
+        "specificProblemCode": "crc-errors-rising",
+        "counterDeltas": [{"name": "in-crc-errors", "delta": 1875, "window": "PT1M", "interface": "eth1"}],
+        "alarmedObject": {"id": resource, "@referredType": "Resource"},
+    }
+
+
+@pytest.fixture
+def state_doc(request_doc) -> dict:
+    """The typed Decision State the gate builds for request_doc (no change, no open ticket)."""
+    from ansible_collections.telco_blueprints.closed_loop_gate.plugins.filter import gate
+
+    return gate.typed_state(request_doc, trigger_alarm(), [], [], "2026-11-09T10:15:00Z")
+
+
 def register_at(stage: str) -> dict:
     return {f"closed-loop/{cls}": {"stage": stage, "history": []} for cls in ("read", "notify", "write_low", "write_high")}

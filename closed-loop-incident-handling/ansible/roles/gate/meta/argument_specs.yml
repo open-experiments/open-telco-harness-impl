@@ -76,5 +76,30 @@ argument_specs:
       tape_set_version:
         type: str
         default: unknown
+      tmf642_url:
+        type: str
+        default: http://127.0.0.1:8642
+        description:
+          - TMF642 alarm API. The gate reads the trigger alarm itself (read
+            token) to build the typed Decision State.
+      tmf621_url:
+        type: str
+        default: http://127.0.0.1:8621
+        description:
+          - TMF621 ticket API. The gate reads change records (ticketType
+            change) and open tickets on the alarm's alarmedObject.id, never
+            by an id the agent supplies.
+      gate_state_schema_path:
+        type: str
+        required: false
+        description:
+          - Path to the vendored decision-state.schema.json. Defaults to the
+            file next to gate_schema_path.
+      gate_change_lookback_s:
+        type: int
+        default: 86400
+        description:
+          - Lookback window in seconds for completed changes on the alarmed
+            resource. An operator parameter.
       gate_question:
         type: str

@@ -121,10 +121,21 @@ def unit_record(outcome="ACT", result="executed", summary=EXECUTED, verify="succ
     }
 
 
-def unit_job(outcome="ACT", result="executed", summary=EXECUTED, nodes=None):
+# The typed Decision State the gate job publishes for the unit tape's soft reset.
+UNIT_STATE = {
+    "capability": "router.bgp_soft_reset", "risk_class": "write_low",
+    "parameters": {"device": "pe7", "neighbor": "192.0.2.2", "direction": "inbound"},
+    "probable_cause": "communicationProtocolError", "perceived_severity": "major", "alarm_type": "communicationsAlarm",
+    "specific_problem_code": "bgp-session-down", "counter_deltas": [], "cause_class": "protocol-session-fault",
+    "recent_change": None, "existing_ticket": None,
+}
+
+
+def unit_job(outcome="ACT", result="executed", summary=EXECUTED, nodes=None, gate_state=UNIT_STATE):
     return {
         "failure_first_summary": summary, "job_id": "job-0001", "request_id": "req-3107-0001", "outcome": outcome,
-        "result": result, "status": "successful", "gate_decision": {"outcome": outcome}, "approval": None,
+        "result": result, "status": "successful", "gate_decision": {"outcome": outcome},
+        "gate_state": copy.deepcopy(gate_state), "approval": None,
         "nodes": nodes if nodes is not None else [
             {"identifier": "gate", "type": "job", "status": "successful", "launched": True},
             {"identifier": "run", "type": "job", "status": "successful", "launched": True},

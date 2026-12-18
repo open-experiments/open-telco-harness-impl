@@ -66,8 +66,12 @@ DEVICES = {
     },
 }
 ALARMS = [
-    {"id": "alm-3107", "perceivedSeverity": "major", "alarmedObject": {"id": "pe7"}, "specificProblem": "BGP session down"},
-    {"id": "alm-3108", "perceivedSeverity": "minor", "alarmedObject": {"id": "pe8"}, "specificProblem": "Fan speed low"},
+    {"id": "alm-3107", "perceivedSeverity": "major", "alarmedObject": {"id": "pe7"}, "specificProblem": "BGP session down",
+     "alarmType": "communicationsAlarm", "probableCause": "communicationProtocolError",
+     "specificProblemCode": "bgp-session-down", "counterDeltas": []},
+    {"id": "alm-3108", "perceivedSeverity": "minor", "alarmedObject": {"id": "pe8"}, "specificProblem": "Fan speed low",
+     "alarmType": "environmentalAlarm", "probableCause": "coolingSystemFailure",
+     "specificProblemCode": "fan-speed-low", "counterDeltas": []},
 ]
 
 PLAYBOOK_PARAMS = {

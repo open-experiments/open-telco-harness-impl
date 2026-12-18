@@ -27,6 +27,9 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: transmissionError
     specificProblem: CRC errors rising on {interface}; BFD session flapping
+    specificProblemCode: crc-errors-rising
+    counterDeltas: [{name: in-crc-errors, delta: '{crc_now}', window: PT1M, interface: '{interface}'},
+      {name: bfd-flaps, delta: 6, window: PT15M, interface: '{interface}'}]
     alarmedObject: {id: '{device}', '@referredType': Resource}
     alarmRaisedTime: '{raised_time}'
   - when: second
@@ -35,6 +38,9 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: transmissionError
     specificProblem: CRC errors rising on {interface2}; BFD session flapping
+    specificProblemCode: crc-errors-rising
+    counterDeltas: [{name: in-crc-errors, delta: '{crc_now}', window: PT1M, interface: '{interface2}'},
+      {name: bfd-flaps, delta: 6, window: PT15M, interface: '{interface2}'}]
     alarmedObject: {id: '{device}', '@referredType': Resource}
     alarmRaisedTime: '{raised_time}'
   kpis:

@@ -22,6 +22,8 @@ fixtures:
     alarmType: equipmentAlarm
     probableCause: receiverFailure
     specificProblem: Optical receive power low on {interface}
+    specificProblemCode: optical-rx-low
+    counterDeltas: [{name: in-crc-errors, delta: 220, window: PT1M, interface: '{interface}'}]
     alarmedObject: {id: '{device}', '@referredType': Resource}
     alarmRaisedTime: '{raised_time}'
   kpis:

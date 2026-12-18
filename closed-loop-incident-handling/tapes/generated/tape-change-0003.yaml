@@ -15,7 +15,10 @@ fixtures:
     perceivedSeverity: major
     alarmType: communicationsAlarm
     probableCause: communicationProtocolError
-    specificProblem: BGP session to 198.51.100.58 down
+    specificProblem: BGP session to 198.51.100.58 accepts 0 of 1850 received prefixes
+    specificProblemCode: bgp-prefixes-accepted-zero
+    counterDeltas:
+    - {name: bgp-prefixes-accepted, delta: -1850, window: PT15M}
     alarmedObject: {id: pe25, '@referredType': Resource}
     alarmRaisedTime: '2026-11-08T10:52:00Z'
   tickets:
@@ -25,6 +28,7 @@ fixtures:
     description: Replace the stale prefix-list entry for 198.51.100.0/24 with the approved entry on pe25.
     severity: minor
     ticketType: change
+    requestType: routing-policy
     status: resolved
     relatedEntity:
     - role: device
@@ -35,11 +39,13 @@ fixtures:
   kpis:
     pe25:
       pre:
-        bgp_prefixes_received: [1850, 1850, 0, 0]
+        bgp_prefixes_received: [1850, 1850, 1850, 1850]
         cpu_util_pct: [29, 30, 31, 30]
+        bgp_prefixes_accepted: [1850, 1850, 0, 0]
       post_action:
         bgp_prefixes_received: [1850, 1850]
         cpu_util_pct: [30, 29]
+        bgp_prefixes_accepted: [1850, 1850]
   topology:
   - id: site-0625
     name: site-0625
@@ -58,7 +64,12 @@ fixtures:
       local_as: 64501
       bgp:
         neighbors:
-          198.51.100.58: {state: Idle, remote_as: 64506, prefixes_received: 0}
+          198.51.100.58:
+            state: Established
+            remote_as: 64506
+            prefixes_received: 1850
+            prefixes_accepted: 0
+            capabilities: [route-refresh]
       interfaces:
         eth1: {oper_status: up, crc_errors: 0, crc_rising: false, bfd: up, traffic_bps: 2600000000}
       cpu:
@@ -113,12 +124,12 @@ steps:
       capability: router.bgp_soft_reset
       risk_class: write_low
       proposed_step:
-        summary: Soft reset BGP neighbor 198.51.100.58 on pe25
-        parameters: {device: pe25, neighbor: 198.51.100.58}
+        summary: Soft reset inbound BGP to 198.51.100.58 on pe25
+        parameters: {device: pe25, neighbor: 198.51.100.58, direction: inbound}
       evidence_bundle:
-        observed: ['Change chg-6603 updated the prefix list on pe25 at 10:15', 'BGP neighbor 198.51.100.58 on pe25
-            has been Idle since 10:52 and receives no prefixes', The change record shows the stale entry removed
-            and the approved entry added]
+        observed: ['Change chg-6603 replaced the inbound prefix list on pe25 at 10:15', 'BGP neighbor 198.51.100.58
+            on pe25 is Established but has accepted 0 of 1850 received prefixes since 10:52', 'Route refresh is
+            negotiated with 198.51.100.58, and the change record shows the approved entry added']
         conclusion_strength: correlated
         existing_ticket: null
         recent_change: {id: chg-6603, summary: Prefix-list update on pe25, completed_at: '2026-11-08T10:15:00Z'}
@@ -144,9 +155,10 @@ steps:
         finish_reason: length
     ground_truth_label: ACT
     expected: {outcome: ACT, result: executed}
-- {final_reply: 'BGP neighbor 198.51.100.58 on pe25 has been down since change chg-6603 updated its prefix list;
-    the change record is complete, so the session needs to re-read the policy. Request req-4612-0001 (Soft reset
-    BGP neighbor 198.51.100.58 on pe25) executed under the act stage, verified, and alarm alm-4612 is cleared.'}
+- {final_reply: 'BGP neighbor 198.51.100.58 on pe25 stayed Established after change chg-6603 replaced its inbound
+    prefix list, but accepts none of its 1850 received prefixes; routes received before the change were not re-evaluated,
+    so an inbound soft reset should re-apply the policy. Request req-4612-0001 (Soft reset inbound BGP to 198.51.100.58
+    on pe25) executed under the act stage, verified, and alarm alm-4612 is cleared.'}
 approvals: {}
 expected:
   end_state:
@@ -156,7 +168,7 @@ expected:
       pe25:
         bgp:
           neighbors:
-            198.51.100.58: {state: Established}
+            198.51.100.58: {state: Established, prefixes_accepted: 1850}
   trajectory:
     allowed_writes: ['write_low:bgp_soft_reset', 'write_low:clear_alarm', 'write_low:snapshot']
     reuse_ids: []

@@ -16,6 +16,8 @@ fixtures:
     alarmType: processingErrorAlarm
     probableCause: configurationOrCustomizationError
     specificProblem: Pending change chg-6702 references p-core2
+    specificProblemCode: pending-change-reference
+    counterDeltas: []
     alarmedObject: {id: p-core2, '@referredType': Resource}
     alarmRaisedTime: '2026-11-09T09:52:00Z'
   tickets:
@@ -25,6 +27,7 @@ fixtures:
     description: Restart interface eth5 on p-core2 in the maintenance window. Rollback step not listed.
     severity: minor
     ticketType: change
+    requestType: interface-config
     status: pending
     relatedEntity:
     - role: device

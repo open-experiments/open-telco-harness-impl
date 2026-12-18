@@ -16,6 +16,8 @@ fixtures:
     alarmType: qualityOfServiceAlarm
     probableCause: thresholdCrossed
     specificProblem: Packet loss above threshold on eth3
+    specificProblemCode: packet-loss-threshold
+    counterDeltas: []
     alarmedObject: {id: pe18, '@referredType': Resource}
     alarmRaisedTime: '2026-11-05T12:52:00Z'
   tickets: []

@@ -23,6 +23,8 @@ fixtures:
     alarmType: communicationsAlarm
     probableCause: lossOfSignal
     specificProblem: Link down on {interface} toward {far_end}
+    specificProblemCode: link-down
+    counterDeltas: []
     alarmedObject: {id: '{device}', '@referredType': Resource}
     alarmRaisedTime: '{raised_time}'
   kpis:

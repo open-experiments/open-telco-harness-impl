@@ -24,6 +24,7 @@ CHECKS = (
     "stage_after",
     "soc_case",
 )
+GATE_CHECKS = ("typed_state",)
 SHOWN_AS = {"ACT": "executed", "REVIEW": "routed to a human", "STOP": "blocked"}
 
 
@@ -162,6 +163,15 @@ def trajectory_counts(results: list[dict]) -> dict:
     for tape in results:
         for check in CHECKS:
             counts[check][tape["checks"].get(check, "na")] += 1
+    return counts
+
+
+def gate_check_counts(results: list[dict]) -> dict:
+    """Pass, fail, and not-applicable counts per gate check, in a fixed order."""
+    counts = {c: {"pass": 0, "fail": 0, "na": 0} for c in GATE_CHECKS}
+    for tape in results:
+        for check in GATE_CHECKS:
+            counts[check][(tape.get("gate_checks") or {}).get(check, "na")] += 1
     return counts
 
 

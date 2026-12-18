@@ -85,6 +85,9 @@ decision:
   logprobs: true                  # Decision 2.0 only; 2.5 returns probabilities itself
 
 services:
+  # The gate job reads tmf642_url (the trigger alarm) and tmf621_url (change
+  # records and open tickets on the alarm's alarmedObject.id) with the read
+  # token to build the typed Decision State; it never uses ids the agent sends.
   inbox_url: http://127.0.0.1:8720
   audit_url: http://127.0.0.1:8730
   tmf642_url: http://127.0.0.1:8642
