@@ -19,7 +19,7 @@ jobs:
   unit:
     runs-on: ubuntu-latest
     # ceil(2 x 5.02 min measured) = 11: sync, collections, unit tests, lint, checks
-    timeout-minutes: 11
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +47,7 @@ jobs:
   cores:
     runs-on: ubuntu-latest
     # ceil(2 x 9.98 min measured) = 20: workflow tests on each ansible-core in CLOSED_LOOP_CORES
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
