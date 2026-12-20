@@ -28,11 +28,37 @@ approvers:
   write_low: approver
   write_high: approver
 
-# The only playbooks the dispatcher runs, with their allowed parameters.
+# The only playbooks the dispatcher runs: the register. The gate takes
+# capability and risk_class from the entry for the request's playbook_id (a
+# request that differs is STOP), requires the request's parameter keys to equal
+# params, and types each value with param_types:
+#   alarmed_resource  equals the trigger alarm's alarmedObject.id (device only)
+#   ip_address        a canonical IPv4 or IPv6 address
+#   enum              one of the listed values
+#   pattern           an anchored pattern (^...$); an interface must also be
+#                     the alarmed interface when the alarm's counters name one
 approved_playbooks:
-  pb-bgp-soft-reset: {risk_class: write_low, params: [device, neighbor, direction]}
-  pb-interface-restart: {risk_class: write_low, params: [device, interface]}
-  pb-traffic-drain: {risk_class: write_high, params: [device]}
+  pb-bgp-soft-reset:
+    capability: router.bgp_soft_reset
+    risk_class: write_low
+    params: [device, neighbor, direction]
+    param_types:
+      device: alarmed_resource
+      neighbor: ip_address
+      direction: {enum: [inbound]}
+  pb-interface-restart:
+    capability: router.restart_interface
+    risk_class: write_low
+    params: [device, interface]
+    param_types:
+      device: alarmed_resource
+      interface: {pattern: '^eth[0-9]{1,3}$'}
+  pb-traffic-drain:
+    capability: router.traffic_drain
+    risk_class: write_high
+    params: [device]
+    param_types:
+      device: alarmed_resource
 
 # An ACT outcome whose ACT probability is below min_act_probability becomes
 # REVIEW. review_band_low only marks the band edge for calibration and review

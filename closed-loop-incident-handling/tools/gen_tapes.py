@@ -384,8 +384,9 @@ def tape_state(fixtures: dict, request: dict, now: str, created: tuple = ()) -> 
     """The typed Decision State the gate role builds for this request from the tape's mocks.
 
     The gate reads the trigger alarm (offline, the correlation id is the
-    trigger alarm id) and the TMF621 records on its alarmed resource; the
-    mocks fill the defaults set here. ``created`` adds tickets the notify job
+    trigger alarm id) and the TMF621 records on its alarmed resource, and
+    checks the request against the policy register; the mocks fill the
+    defaults set here. ``created`` adds tickets the notify job
     created earlier in the tape. Raises GenerationError when the gate would
     stop instead (no trigger alarm, or a State the gate refuses).
     """
@@ -393,9 +394,13 @@ def tape_state(fixtures: dict, request: dict, now: str, created: tuple = ()) -> 
     alarm = alarms.get(request["correlation_id"])
     if alarm is None:
         raise GenerationError(f"{request['request_id']}: no trigger alarm {request['correlation_id']} in the fixtures")
-    records = [{"status": "acknowledged", **t} for t in fixtures.get("tickets") or []] + list(created)
+    resource = (alarm.get("alarmedObject") or {}).get("id")
+    # The TMF621 mock returns only the rows whose relatedEntity[].entity.id is the resource.
+    records = [r for r in [{"status": "acknowledged", **t} for t in fixtures.get("tickets") or []] + list(created)
+               if any(isinstance(rel, dict) and (rel.get("entity") or {}).get("id") == resource
+                      for rel in (r.get("relatedEntity") or []))]
     try:
-        state = gate.typed_state(request, {"state": "raised", **alarm}, records, records, now)
+        state = gate.typed_state(request, {"state": "raised", **alarm}, records, records, now, policy=load_policy())
     except gate.AnsibleFilterError as exc:
         raise GenerationError(f"{request['request_id']}: the gate would refuse the State ({exc})") from None
     errors = sorted(e.message for e in STATE_VALIDATOR.iter_errors(state))

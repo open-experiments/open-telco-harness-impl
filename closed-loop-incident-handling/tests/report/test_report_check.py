@@ -83,7 +83,7 @@ def test_index_labels_a_model_run_by_revision(repo):
     path.write_text(json.dumps(data), encoding="utf-8")
     report_cli.write_index(repo / "results")
     index = (repo / "results" / "README.md").read_text(encoding="utf-8")
-    assert "| 2026-11-17 | Decision model, revision `0123abcd` |" in index
+    assert "| 2026-11-17 | Decision model, configured revision `0123abcd` |" in index
     assert "recorded Decision 2.0 labels" not in index
 
 
@@ -94,6 +94,20 @@ def test_index_lists_newest_first(repo, monkeypatch):
     index = (repo / "results" / "README.md").read_text(encoding="utf-8")
     assert "Latest: [2026-11-18](2026-11-18/report.md)" in index
     assert index.index("| 2026-11-18 |") < index.index("| 2026-11-17 |")
+
+
+def test_index_lists_a_correction_for_a_published_report(repo, monkeypatch):
+    """A published dated report is never rewritten; its correction is listed in the index."""
+    monkeypatch.setitem(report_cli.INDEX_CORRECTIONS, "2026-11-17", "Its statement overstated a check.")
+    assert _build(repo) == 0
+    index = (repo / "results" / "README.md").read_text(encoding="utf-8")
+    assert "## Corrections" in index
+    assert "- 2026-11-17: Its statement overstated a check." in index
+
+
+def test_index_has_no_corrections_section_without_a_listed_report(repo):
+    assert _build(repo) == 0
+    assert "## Corrections" not in (repo / "results" / "README.md").read_text(encoding="utf-8")
 
 
 def test_render_differs_only_on_the_date_line(repo, monkeypatch):

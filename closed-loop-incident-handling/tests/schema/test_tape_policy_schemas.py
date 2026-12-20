@@ -93,6 +93,30 @@ def test_policy_rules(policy):
     assert errors("policy", bad)
 
 
+@pytest.mark.parametrize("mutate", [
+    lambda e: e.pop("capability"),
+    lambda e: e.update(capability="a." + "b" * 63),
+    lambda e: e.update(capability="Restart it now"),
+    lambda e: e.pop("param_types"),
+    lambda e: e["param_types"].update(device="ip_address"),
+    lambda e: e["param_types"].update(neighbor="free_text"),
+    lambda e: e["param_types"].update(neighbor={"pattern": "eth[0-9]+"}),
+    lambda e: e["param_types"].update(neighbor={"enum": []}),
+    lambda e: e.update(params=["neighbor"]),
+])
+def test_policy_register_entry_rules(policy, mutate):
+    """Each register entry names a capability (at most 64 characters) and an anchored type per parameter."""
+    bad = clone(policy)
+    mutate(bad["approved_playbooks"]["pb-bgp-soft-reset"])
+    assert errors("policy", bad)
+
+
+def test_policy_register_capability_of_64_characters_is_valid(policy):
+    ok = clone(policy)
+    ok["approved_playbooks"]["pb-bgp-soft-reset"]["capability"] = "a." + "b" * 62
+    assert errors("policy", ok) == []
+
+
 def test_stage_register_sample(register):
     assert errors("stage-register", register) == []
     bad = clone(register)

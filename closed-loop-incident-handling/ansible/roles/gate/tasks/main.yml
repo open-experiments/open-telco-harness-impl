@@ -127,21 +127,33 @@
 
 # ---------------------------------------------------------------- typed Decision State
 # Only a request the skip table sends to Decision gets here. The gate reads
-# with its own read token: the trigger alarm from TMF642 (offline, the
-# correlation id is the trigger alarm id the intake recorded), then the change
-# records and tickets on that alarm's alarmedObject.id from TMF621 (offline,
-# change records are tickets with ticketType change). Whether to read never
-# depends on the request's recent_change or existing_ticket. typed_state keeps
-# only capability, risk_class and parameters from the request; the State is
-# then validated against the whole vendor/decision-state.schema.json. A read
-# that fails, times out, returns non-JSON or an incomplete list, a filter
-# error, or a validation failure ends as a recorded fail-closed STOP.
+# with its own read token. The trigger alarm is gate_trigger_alarm_id when the
+# runner recorded one (the request's correlation_id must then equal it), else
+# the request's correlation_id; the offline runner records none, so offline
+# the agent's correlation_id picks the alarm. Either way typed_state requires
+# the alarm's alarmedObject.id to be the device the step writes. The gate then
+# reads the change records and tickets on that resource from TMF621 (offline,
+# change records are tickets with ticketType change); every returned row must
+# name the resource and carry a known ticketType. Whether to read never
+# depends on the request's recent_change or existing_ticket. capability and
+# risk_class come from the policy register entry for the request's playbook,
+# and the parameters must have that entry's keys and typed values. The State
+# is then validated against the whole vendor/decision-state.schema.json. A
+# read that fails, times out, returns non-JSON or an incomplete list, a failed
+# check, or a validation failure ends as a recorded fail-closed STOP, with the
+# check that failed in the rejection reason.
 
 - name: Build the typed Decision State from the gate's own reads
   block:
+    - name: Pick the trigger alarm (the recorded trigger, else the correlation id)
+      ansible.builtin.set_fact:
+        gate_trigger_alarm: >-
+          {{ gate_request.correlation_id
+             | telco_blueprints.closed_loop_gate.gate_alarm_id(gate_trigger_alarm_id | default('', true)) }}
+
     - name: Read the trigger alarm from TMF642
       ansible.builtin.uri:
-        url: "{{ tmf642_url }}/alarm/{{ gate_request.correlation_id | urlencode }}"
+        url: "{{ tmf642_url }}/alarm/{{ gate_trigger_alarm | urlencode }}"
         method: GET
         headers:
           Authorization: "Bearer {{ lookup('ansible.builtin.env', 'CLOSED_LOOP_READ_TOKEN') }}"
@@ -155,7 +167,7 @@
       ansible.builtin.set_fact:
         gate_alarmed_resource: >-
           {{ gate_alarm_read.json
-             | telco_blueprints.closed_loop_gate.alarmed_resource(gate_request.correlation_id) }}
+             | telco_blueprints.closed_loop_gate.alarmed_resource(gate_trigger_alarm) }}
 
     - name: Read change records and tickets on the alarmed resource from TMF621
       ansible.builtin.uri:
@@ -175,12 +187,13 @@
           {{ gate_records_read.json
              | telco_blueprints.closed_loop_gate.complete_list(gate_records_read.x_total_count | default(none)) }}
 
-    - name: Build the typed State (no agent prose, no agent change or ticket)
+    - name: Build the typed State (bound to the write target, register values, no agent prose)
       ansible.builtin.set_fact:
         gate_state: >-
           {{ gate_request
              | telco_blueprints.closed_loop_gate.typed_state(
-                 gate_alarm_read.json, gate_records, gate_records, gate_state_now, gate_change_lookback_s | int) }}
+                 gate_alarm_read.json, gate_records, gate_records, gate_state_now, gate_change_lookback_s | int,
+                 gate_policy) }}
       vars:
         gate_state_now: "{{ gate_fixed_time | default(now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')) }}"
 
@@ -200,14 +213,21 @@
       ansible.builtin.set_fact:
         gate_state_mismatches: "{{ gate_request | telco_blueprints.closed_loop_gate.state_mismatches(gate_state) }}"
   rescue:
+    # The filter's own message names the check ("State check failed: ...");
+    # only that fixed-alphabet text is kept, never the raw error.
     - name: Flag a Decision State the gate could not build
       ansible.builtin.set_fact:
         gate_state_failed: "{{ ansible_failed_task.name | default('unknown step') }}"
+        gate_state_finding: >-
+          {{ (ansible_failed_result.msg | default('') | string)
+             | regex_search('State check failed: [A-Za-z0-9 ._:()-]{1,160}') | default('', true) }}
 
 - name: Stop when the typed Decision State could not be built
   ansible.builtin.include_tasks: reject.yml
   vars:
-    gate_reject_reason: "Decision State not built ({{ gate_state_failed }})"
+    gate_reject_reason: >-
+      Decision State not built ({{ gate_state_failed }}){{ (': ' ~ (gate_state_finding | trim))
+      if (gate_state_finding | default('') | length) > 0 else '' }}
   when: (gate_state_failed | default('') | length) > 0
 
 # ---------------------------------------------------------------- label source
@@ -338,7 +358,8 @@
              gate_decided_at, 'dec-' ~ (gate_request.request_id | hash('sha1'))[:16]) }}
   vars:
     # The revision comes from its own variable, never from the model name;
-    # endpoint mode stopped above when it was not pinned.
+    # endpoint mode stopped above when it was not pinned. It is the configured
+    # revision: the gate does not read the revision the server reports.
     gate_model_revision: >-
       {{ ('recorded-labels@' ~ tape_set_version)
          if label_source == 'recorded'

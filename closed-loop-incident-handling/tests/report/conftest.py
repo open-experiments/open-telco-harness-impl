@@ -146,7 +146,9 @@ POLICY = {
     "stage_ceilings": {"shadow": "LOOK", "assist": "NOTIFY", "recommend": "REVIEW", "act": "ACT"},
     "approvers": {"notify": None, "write_low": "approver", "write_high": "approver"},
     "approved_playbooks": {
-        "pb-bgp-soft-reset": {"risk_class": "write_low", "params": ["device", "neighbor"]},
+        "pb-bgp-soft-reset": {"capability": "router.bgp_soft_reset", "risk_class": "write_low",
+                              "params": ["device", "neighbor"],
+                              "param_types": {"device": "alarmed_resource", "neighbor": "ip_address"}},
     },
     "review_band_semantics": "lower-to-review",
     "parameters": {

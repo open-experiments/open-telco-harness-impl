@@ -368,7 +368,6 @@ contracts:
       - {path: response_format, rule: optional}
       - {path: temperature, rule: optional}
       - {path: max_tokens, rule: optional}
-      - {path: chat_template_kwargs.reasoning_strength, rule: optional}
     template:
       location: server-flag
       target: none
@@ -399,7 +398,9 @@ contracts:
       - about: parsers
         note: "Serve with --enable-auto-tool-choice --tool-call-parser muse_glimmer --reasoning-parser muse_glimmer. The reply carries the reasoning in message.reasoning, apart from message.content."
       - about: reasoning
-        note: "A small max_tokens with a high reasoning_strength can spend the whole budget on reasoning and return empty content."
+        note: "Set the reasoning effort with a first system-message line, `Reasoning strength: <low|medium|high|xhigh>`, as the vLLM Muse Glimmer recipe does. Never send it as a chat_template_kwargs field."
+      - about: reasoning
+        note: "A small max_tokens with a high reasoning strength can spend the whole budget on reasoning and return empty content."
       - about: sampling
         note: "Use temperature 0.2, as the OTel card sets it. The base model recipe sets temperature 1.0, top_p 0.95 and top_k 64, and says not to run it greedy."
       - about: evaluation
@@ -413,6 +414,7 @@ contracts:
       - https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-30B
       - https://huggingface.co/farbodtavakkoli/OTel-2.5-LLM-SFT-Checkpoint
       - https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/tool_parsers/muse_glimmer_tool_parser.py
+      - https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B
 
   - id: decision@2.5
     slot: decision

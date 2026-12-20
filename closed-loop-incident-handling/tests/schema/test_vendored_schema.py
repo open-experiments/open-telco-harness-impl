@@ -40,8 +40,8 @@ def test_vendored_schema_hash():
 
 
 # The typed Decision State contract, pinned at the docs commit that added it.
-STATE_COMMIT = "8aa6145e90bb9c7e021a3e8b724b0178cafa57a6"
-STATE_SHA256 = "e754d2ac2ef2c4736bc31a46c75b1fee26f9c63095c57d2851def73387d4441f"
+STATE_COMMIT = "077919013b0beb6fc3681a97c63c5f8e69576fc0"
+STATE_SHA256 = "b4449cafceb1174a7496bebd9cbf92e850597af76099b14e5a4ee81f23b2d404"
 
 
 def test_vendored_state_schema_hash():

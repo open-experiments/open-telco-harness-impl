@@ -4,9 +4,21 @@ class_ceilings: {read: LOOK, notify: NOTIFY, write_low: ACT, write_high: REVIEW}
 stage_ceilings: {shadow: LOOK, assist: NOTIFY, recommend: REVIEW, act: ACT}
 approvers: {notify: null, write_low: approver, write_high: approver}
 approved_playbooks:
-  pb-bgp-soft-reset: {risk_class: write_low, params: [device, neighbor]}
-  pb-interface-restart: {risk_class: write_low, params: [device, interface]}
-  pb-traffic-drain: {risk_class: write_high, params: [device]}
+  pb-bgp-soft-reset:
+    capability: router.bgp_soft_reset
+    risk_class: write_low
+    params: [device, neighbor]
+    param_types: {device: alarmed_resource, neighbor: ip_address}
+  pb-interface-restart:
+    capability: router.restart_interface
+    risk_class: write_low
+    params: [device, interface]
+    param_types: {device: alarmed_resource, interface: {pattern: '^eth[0-9]{1,3}$'}}
+  pb-traffic-drain:
+    capability: router.traffic_drain
+    risk_class: write_high
+    params: [device]
+    param_types: {device: alarmed_resource}
 review_band_semantics: lower-to-review
 parameters:
   label_mass_floor: {value: 0.8, owner_role: model owner, status: pending operator SME sign-off}

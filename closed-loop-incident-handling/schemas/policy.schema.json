@@ -55,13 +55,28 @@
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["risk_class", "params"],
+        "required": ["capability", "risk_class", "params", "param_types"],
         "properties": {
+          "capability": {
+            "description": "The capability a request for this playbook must name; the gate takes it from here, never from the request.",
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]{0,63}(\\.[a-z][a-z0-9_]{0,63})+$"
+          },
           "risk_class": { "enum": ["write_low", "write_high"] },
           "params": {
             "type": "array",
             "uniqueItems": true,
+            "contains": { "const": "device" },
             "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+          },
+          "param_types": {
+            "description": "One type per entry in params (the gate stops when a key has no type). device must be alarmed_resource.",
+            "type": "object",
+            "required": ["device"],
+            "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+            "properties": { "device": { "const": "alarmed_resource" } },
+            "additionalProperties": { "$ref": "#/$defs/param_type" }
           }
         }
       }
@@ -89,6 +104,37 @@
   },
   "$defs": {
     "label": { "enum": ["LOOK", "NOTIFY", "REVIEW", "ACT", "STOP"] },
+    "param_type": {
+      "oneOf": [
+        { "enum": ["alarmed_resource", "ip_address"] },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enum"],
+          "properties": {
+            "enum": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pattern"],
+          "properties": {
+            "pattern": {
+              "description": "Anchored at both ends, so no free text slips through a partial match.",
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^\\^[^\\n]*\\$$"
+            }
+          }
+        }
+      ]
+    },
     "parameter": {
       "type": "object",
       "additionalProperties": false,

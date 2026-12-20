@@ -75,7 +75,7 @@ ALARMS = [
 ]
 
 PLAYBOOK_PARAMS = {
-    "pb-bgp-soft-reset": ("router.bgp_soft_reset", "write_low", {"device": "pe7", "neighbor": "192.0.2.2"}, "Soft reset BGP neighbor 192.0.2.2 on pe7"),
+    "pb-bgp-soft-reset": ("router.bgp_soft_reset", "write_low", {"device": "pe7", "neighbor": "192.0.2.2", "direction": "inbound"}, "Soft reset BGP neighbor 192.0.2.2 on pe7"),
     "pb-interface-restart": ("router.restart_interface", "write_low", {"device": "pe7", "interface": "eth1"}, "Restart interface eth1 on pe7"),
     "pb-traffic-drain": ("router.traffic_drain", "write_high", {"device": "pe7"}, "Traffic drain on pe7 before maintenance"),
 }

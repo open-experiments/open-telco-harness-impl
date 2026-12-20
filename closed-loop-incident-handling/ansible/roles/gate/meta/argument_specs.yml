@@ -66,9 +66,11 @@ argument_specs:
         type: str
         default: ""
         description:
-          - Pinned checkpoint revision recorded as model_revision in endpoint
-            mode. Endpoint mode stops every request (fail closed) unless it is
-            a full 40-character lowercase commit hash (the allowlist in
+          - Pinned checkpoint revision, recorded as model_revision in endpoint
+            mode. It is the configured revision; the gate does not read the
+            revision the server reports, so the record is not evidence of what
+            was served. Endpoint mode stops every request (fail closed) unless
+            it is a full 40-character lowercase commit hash (the allowlist in
             services/runner/profile.py). Recorded mode ignores it.
       decision_timeout_s:
         type: int
@@ -81,14 +83,26 @@ argument_specs:
         default: http://127.0.0.1:8642
         description:
           - TMF642 alarm API. The gate reads the trigger alarm itself (read
-            token) to build the typed Decision State.
+            token) to build the typed Decision State. The alarm's
+            alarmedObject.id must be the device the step writes, or the
+            request is STOP.
+      gate_trigger_alarm_id:
+        type: str
+        default: ""
+        description:
+          - The trigger alarm id the runner recorded for this request, when
+            it keeps one. The gate then reads that alarm and stops a request
+            whose correlation_id differs. Empty (the offline runner records
+            none) means the request's correlation_id picks the alarm, and the
+            alarm-to-device binding is the protection.
       tmf621_url:
         type: str
         default: http://127.0.0.1:8621
         description:
           - TMF621 ticket API. The gate reads change records (ticketType
-            change) and open tickets on the alarm's alarmedObject.id, never
-            by an id the agent supplies.
+            change) and open tickets on the trigger alarm's
+            alarmedObject.id. Every row returned must name that resource and
+            carry a known ticketType, or the request is STOP.
       gate_state_schema_path:
         type: str
         required: false

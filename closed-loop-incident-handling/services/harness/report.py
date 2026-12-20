@@ -65,7 +65,9 @@ NOTIFY_NOTE = (
 SHADOW_NOTE = "In shadow, a submitted action request ends as LOOK and no device is written."
 STATE_CHECK_NOTE = (
     "Counted per tape: a pass means every request whose Decision call ran carried a State that passes "
-    "decision-state.schema.json and holds no agent field; not applicable means no Decision call ran."
+    "decision-state.schema.json, holds no agent field, and holds the gate-derived values (capability and risk "
+    "class from the register, the request's checked parameters with device equal to the alarmed resource, "
+    "and the trigger alarm's code); not applicable means no Decision call ran."
 )
 
 # Glossary definitions (docs/metrics-glossary.md), verbatim; a test keeps them in step.
@@ -105,7 +107,7 @@ RUN_ROWS = (
     ("Gate schema commit", "gate_schema_commit"),
     ("Label source", "label_source"),
     ("Agent driver", "agent_driver"),
-    ("Model revision", "model_revision"),
+    ("Model revision (configured, not checked against the served model)", "model_revision"),
     ("Node mode", "node_mode"),
 )
 
@@ -295,7 +297,7 @@ def render_markdown(report: dict) -> str:
     out += ["## Decision State", "", ds["statement"], ""]
     out += _table(
         ["Gate check", "Pass", "Fail", "Not applicable"],
-        [["Decision State holds typed fields only", ds["typed_state"]["pass"], ds["typed_state"]["fail"],
+        [["Decision State holds typed, gate-derived fields only", ds["typed_state"]["pass"], ds["typed_state"]["fail"],
           ds["typed_state"]["na"]]],
     )
     out += ["", STATE_CHECK_NOTE, "", ds["ground_truth_change"], ""]
@@ -433,6 +435,16 @@ def write_report(report: dict, out_dir: Path) -> None:
 # chat-completions readouts; the index says so while that holds. The reports
 # themselves cannot: their opening statement is a schema const and the schema
 # allows no free-text note, so the index carries the generation, per row too.
+# Corrections to dated reports that are already published. A dated report is
+# never rewritten; a correction is listed in the index instead.
+INDEX_CORRECTIONS = {
+    "2026-12-18": (
+        "Its Decision State statement says the change and ticket lookups use no id the agent sends. That "
+        "overstated the gate at the time: the agent's correlation_id picked the trigger alarm, and nothing "
+        "tied that alarm to the device written. Later reports describe the gate that checks this binding."
+    ),
+}
+
 INDEX_GENERATION_NOTE = (
     "Each replay listed here used recorded Decision 2.0 labels, whatever its date: "
     "none was run against Decision 2.5 or any live model. "
@@ -460,7 +472,7 @@ def _labels_cell(report_json: Path) -> str:
     if run.get("label_source") == "recorded":
         return "Recorded Decision 2.0"
     if run.get("label_source") == "model":
-        return f"Decision model, revision `{run.get('model_revision', 'unknown')}`"
+        return f"Decision model, configured revision `{run.get('model_revision', 'unknown')}`"
     return "unknown"
 
 
@@ -479,6 +491,10 @@ def write_index(results_dir: Path) -> None:
     lines += _table(["Date", "Decision labels", "Report", "Data"],
                     [[d, _labels_cell(results_dir / d / "report.json"),
                       f"[report.md]({d}/report.md)", f"[report.json]({d}/report.json)"] for d in dates])
+    corrections = [d for d in dates if d in INDEX_CORRECTIONS]
+    if corrections:
+        lines += ["", "## Corrections", ""]
+        lines += [f"- {d}: {INDEX_CORRECTIONS[d]}" for d in corrections]
     (results_dir / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

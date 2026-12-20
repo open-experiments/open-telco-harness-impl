@@ -49,7 +49,7 @@ from this folder.
 | Stateful mocks of the systems of record, reset before every tape | Real network devices or vendor APIs |
 | Action jobs: notify, approval, run, verify, rollback, clear alarm, audit | Judge-based trajectory checks; the report lists them as not run offline |
 | Eight rule-based trajectory checks and gate agreement on every tape | Throughput or latency at production scale |
-| The typed Decision State: the gate builds it from its own reads, checks it against `vendor/decision-state.schema.json`, and fails closed on a failed read or check | Whether typed evidence improves label quality: the recorded labels were generated without either State, so that needs a live Decision run |
+| The typed Decision State: the gate builds it from its own reads and the policy register, binds it to the device written, checks it against `vendor/decision-state.schema.json`, and fails closed on a failed read or check | Whether typed evidence improves label quality: the recorded labels were generated without either State, so that needs a live Decision run |
 
 Three more limits apply:
 
@@ -66,17 +66,29 @@ Where the skip table sends a request to Decision, the gate job builds a typed
 Decision State from its own reads of the systems of record, with its own read
 token:
 
-1. It reads the trigger alarm from TMF642. Offline, the correlation id is the
-   trigger alarm id the intake recorded.
+1. It reads the trigger alarm from TMF642. When the runner passes the trigger
+   alarm it recorded (`gate_trigger_alarm_id`), the gate reads that alarm and
+   stops a request whose `correlation_id` differs. The offline runner records
+   none, so offline the agent's `correlation_id` picks the alarm.
 2. It takes the alarmed resource from that alarm's `alarmedObject.id`. The
    offline harness has no inventory resolution step, so it treats that id as
-   the resource id.
+   the resource id. The request's `parameters.device` must be that resource,
+   or the request is STOP: an alarm on a quiet device cannot describe a write
+   on a busy one.
 3. It reads change records and tickets on that resource from TMF621, and
-   proves the list complete against `X-Total-Count`. Offline, change records
-   are tickets with `ticketType: change`.
+   checks the list is complete against `X-Total-Count`. Offline, change
+   records are tickets with `ticketType: change`. Every returned row must name
+   the resource in a `relatedEntity` list and carry a known `ticketType`
+   (`change` or `incident`); any other row is STOP, never skipped.
 
-From the request it keeps only `capability`, `risk_class` and `parameters`.
-The agent's notes, summary, advisory label, `recent_change` and
+`capability` and `risk_class` come from the policy register entry
+(`approved_playbooks`) for the request's playbook; a request that differs is
+STOP, and a capability is at most 64 characters. The parameter keys must equal
+the entry's `params`, and each value must pass its type in `param_types`:
+`device` is the alarmed resource, `neighbor` a canonical IP address,
+`direction` an allowed value, and `interface` the anchored pattern
+`^eth[0-9]{1,3}$`, and the alarmed interface when the alarm's counters name
+one. The agent's notes, summary, advisory label, `recent_change` and
 `existing_ticket` never reach Decision. A request that leaves out
 `recent_change` cannot hide an active change on the alarmed resource. The
 agent's `recent_change` and `existing_ticket` are only compared with the gate's
@@ -86,8 +98,9 @@ gate collection, and a pair no rule covers gives `other`.
 
 The State is checked against the whole `vendor/decision-state.schema.json`.
 A failed or incomplete read, a cleared trigger alarm, more than one matching
-change, an unknown status, a missing alarm field, or a failed check is a
-recorded STOP with no Decision call. The replay shows that the gate builds,
+change, an unknown status, a missing alarm field, a malformed or repeated
+counter, or a failed check is a recorded STOP with no Decision call, and the
+rejection reason names the check. The replay shows that the gate builds,
 checks and sends this State and fails closed. The recorded labels are served by
 request id and were generated without either State, so label quality needs a
 live Decision run.
@@ -125,7 +138,7 @@ skip table leaves to the Decision call. No code changes.
 | `CLOSED_LOOP_DECISION_ENDPOINT` | Gateway base URL for the Decision slot (required in endpoint mode) |
 | `CLOSED_LOOP_DECISION_GENERATION` | `2.0` (default) or `2.5`: which Decision contract the gate follows |
 | `CLOSED_LOOP_DECISION_MODEL` | Plain served name, `otel-decision`; needed for 2.0 only, since 2.5 requests carry no `model`. With 2.5 it is optional: when set, an answer whose `model` is missing or different is STOP |
-| `CLOSED_LOOP_DECISION_REVISION` | Pinned checkpoint revision, a full 40-character lowercase commit hash, recorded as `model_revision` in each gate decision. Required in endpoint mode: the runner refuses to start, and the gate stops every request, when it is anything else (unset, a branch, a tag, a short hash, or a name such as `main`) |
+| `CLOSED_LOOP_DECISION_REVISION` | Pinned checkpoint revision, a full 40-character lowercase commit hash, recorded as `model_revision` in each gate decision. That is the configured revision: the gate does not read the revision the server reports, so the record is not evidence of what was served. Required in endpoint mode: the runner refuses to start, and the gate stops every request, when it is anything else (unset, a branch, a tag, a short hash, or a name such as `main`) |
 | `CLOSED_LOOP_DECISION_TOKEN` | Bearer token for the gateway; reaches the gate job only as an environment variable |
 
 A model name never carries a revision suffix. The revision has its own

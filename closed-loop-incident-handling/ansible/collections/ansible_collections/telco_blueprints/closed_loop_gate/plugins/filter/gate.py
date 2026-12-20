@@ -28,9 +28,14 @@ Decision 2.5 answers on ``/v1/systemone``:
 6. ``typed_state`` builds the typed Decision State (the vendored
    decision-state.schema.json) from the gate role's own reads: the trigger
    alarm and the change and ticket records looked up by the alarm's
-   ``alarmedObject.id``. From the request it keeps only ``capability``,
-   ``risk_class`` and ``parameters``. The agent's prose, its advisory label,
-   and its ``recent_change`` and ``existing_ticket`` never reach the State;
+   ``alarmedObject.id``. The trigger alarm is the one the runner recorded
+   when it has a record, else the request's ``correlation_id``
+   (``gate_alarm_id``); either way its alarmed resource must be the device
+   the step writes, or the State is refused. ``capability`` and
+   ``risk_class`` come from the policy register entry for the request's
+   playbook, and the request's ``parameters`` must have exactly that entry's
+   keys, each value typed. The agent's prose, its advisory label, and its
+   ``recent_change`` and ``existing_ticket`` never reach the State;
    ``state_mismatches`` compares the last two with the gate's reads for the
    decision record. ``state_text``, ``gate_messages``, ``decision_request``
    and ``decision_request_systemone`` take that State, never the request.
@@ -41,10 +46,11 @@ Pure functions only: no HTTP, no file IO. The action request is untrusted;
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ansible.errors import AnsibleFilterError
 
@@ -557,17 +563,23 @@ def build_gate_decision(request, decision, ceiling, policy, model_revision, deci
 # ---------------------------------------------------------------- typed Decision State
 #
 # The State the gate sends to Decision (vendor/decision-state.schema.json). It
-# is built only from the gate role's own reads; the tables below are the
-# offline operator tables, versioned with this collection.
+# is built from the gate role's own reads and the policy register; the tables
+# below are the offline operator tables, versioned with this collection. Every
+# check failure is "State check failed: ..." so the role can record it.
 
 STATE_FIELDS = (
     "capability", "risk_class", "parameters", "probable_cause", "perceived_severity", "alarm_type",
     "specific_problem_code", "counter_deltas", "cause_class", "recent_change", "existing_ticket",
 )
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
-CAPABILITY_RE = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
+# At most 64 characters in all (lookahead), as decision-state.schema.json caps it.
+CAPABILITY_RE = re.compile(r"(?=.{1,64}\Z)[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63})+")
 PARAM_KEY_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 PARAM_VALUE_RE = re.compile(r"[A-Za-z0-9._:/-]{1,64}")
+# A device name, as the dispatcher's approved_playbook check spells it.
+DEVICE_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
+# Parameter value types a policy register entry may name (param_types).
+PARAM_TYPE_NAMES = ("alarmed_resource", "ip_address")
 CODE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 CAUSE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 DURATION_RE = re.compile(r"P(?:([0-9]+)D)?(?:T(?:([0-9]+)H)?(?:([0-9]+)M)?(?:([0-9]+)S)?)?")
@@ -629,10 +641,14 @@ DEFAULT_CHANGE_LOOKBACK_S = 86400
 # TMF621 ticket statuses: open ones count as an existing ticket.
 OPEN_TICKET_STATUSES = ("acknowledged", "pending", "held", "inProgress")
 TICKET_STATUSES = OPEN_TICKET_STATUSES + ("rejected", "cancelled", "resolved", "closed")
+# Offline ticketType table. Any other value (including "Change") is STOP, so a
+# change record is never read as "no change" because of its spelling.
+TICKET_TYPES = (CHANGE_TICKET_TYPE, "incident")
+STATE_FAIL_PREFIX = "State check failed: "
 
 
 def _fail(message):
-    raise AnsibleFilterError(message)
+    raise AnsibleFilterError(STATE_FAIL_PREFIX + message)
 
 
 def _record_id(value, what):
@@ -661,6 +677,24 @@ def alarmed_resource(alarm, alarm_id=None):
     return _record_id(obj.get("id"), "alarmedObject")
 
 
+def gate_alarm_id(correlation_id, recorded=None):
+    """The trigger alarm id the gate reads.
+
+    When the runner recorded the trigger alarm for this request
+    (``recorded``, an id the agent cannot write), that id is read and the
+    request's ``correlation_id`` is only a cross-check: a different value is
+    refused. With no record, the ``correlation_id`` is the lookup key, and
+    ``typed_state`` still requires the alarm's resource to be the device the
+    step writes.
+    """
+    if recorded is None or recorded == "":
+        return _record_id(correlation_id, "correlation")
+    trigger = _record_id(recorded, "recorded trigger alarm")
+    if correlation_id != trigger:
+        _fail("request correlation_id is not the trigger alarm the runner recorded")
+    return trigger
+
+
 def complete_list(body, total):
     """A list read proved complete: a JSON list whose length equals X-Total-Count.
 
@@ -679,24 +713,99 @@ def complete_list(body, total):
     return body
 
 
-def _parameters(request):
+def _register_entry(request, policy):
+    """The policy register entry for the request's playbook, checked against the request.
+
+    capability and risk_class in the State come from this entry. A request
+    whose playbook is not in the register, or whose capability or risk_class
+    differs from the entry, is refused.
+    """
+    register = policy.get("approved_playbooks") if isinstance(policy, dict) else None
+    if not isinstance(register, dict) or not register:
+        _fail("no policy register (approved_playbooks) to check the request against")
+    playbook = request.get("playbook_id")
+    if not isinstance(playbook, str) or playbook not in register:
+        _fail("request playbook_id is not in the policy register")
+    entry = register[playbook]
+    if not isinstance(entry, dict):
+        _fail(f"policy register entry {playbook} is not an object")
+    capability = entry.get("capability")
+    if not isinstance(capability, str) or not CAPABILITY_RE.fullmatch(capability):
+        _fail(f"policy register entry {playbook} has no capability of at most 64 characters")
+    if entry.get("risk_class") not in RISK_CLASSES:
+        _fail(f"policy register entry {playbook} has no known risk_class")
+    if request.get("capability") != capability:
+        _fail(f"request capability differs from the register entry for {playbook}")
+    if request.get("risk_class") != entry["risk_class"]:
+        _fail(f"request risk_class differs from the register entry for {playbook}")
+    return playbook, entry
+
+
+def _typed_value(key, value, kind, resource, alarm_interfaces):
+    if not isinstance(value, str) or not PARAM_VALUE_RE.fullmatch(value):
+        _fail(f"request parameter {key} is not a short id, address or enum value")
+    if kind == "alarmed_resource":
+        if key != "device":
+            _fail(f"parameter {key} cannot be typed alarmed_resource (device only)")
+        if not DEVICE_RE.fullmatch(value) or value != resource:
+            _fail("proposed_step.parameters.device is not the alarmed resource of the trigger alarm")
+        return value
+    if key == "device":
+        _fail("the register must type device as alarmed_resource")
+    if kind == "ip_address":
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError:
+            _fail(f"request parameter {key} is not an IP address")
+        if str(address) != value:
+            _fail(f"request parameter {key} is not a canonical IP address")
+        return value
+    if isinstance(kind, dict) and set(kind) == {"enum"}:
+        allowed = kind["enum"]
+        if not isinstance(allowed, list) or not allowed or not all(isinstance(a, str) for a in allowed):
+            _fail(f"policy enum for parameter {key} is not a list of strings")
+        if value not in allowed:
+            _fail(f"request parameter {key} is not an allowed value")
+        return value
+    if isinstance(kind, dict) and set(kind) == {"pattern"}:
+        pattern = kind["pattern"]
+        if not isinstance(pattern, str) or not (pattern.startswith("^") and pattern.endswith("$")):
+            _fail(f"policy pattern for parameter {key} is not anchored")
+        try:
+            matched = re.fullmatch(pattern, value)
+        except re.error:
+            _fail(f"policy pattern for parameter {key} does not compile")
+        if not matched:
+            _fail(f"request parameter {key} does not match its pattern")
+        if key == "interface" and alarm_interfaces and value not in alarm_interfaces:
+            _fail("proposed_step.parameters.interface is not the alarmed interface")
+        return value
+    _fail(f"policy register has no usable type for parameter {key}")
+
+
+def _parameters(request, entry, resource, alarm_interfaces):
+    """The request parameters, checked against the register entry.
+
+    The keys must equal the entry's ``params``; each value must pass its
+    ``param_types`` entry (device equals the alarmed resource).
+    """
     try:
         params = request["proposed_step"]["parameters"]
     except (KeyError, TypeError) as exc:
-        raise AnsibleFilterError("request has no proposed_step.parameters") from exc
+        raise AnsibleFilterError(STATE_FAIL_PREFIX + "request has no proposed_step.parameters") from exc
     if not isinstance(params, dict) or len(params) > MAX_PARAMETERS:
         _fail("request parameters are not a small object")
-    out = {}
-    for key, value in params.items():
+    for key in params:
         if not isinstance(key, str) or not PARAM_KEY_RE.fullmatch(key):
             _fail("request parameter name is not allowed")
-        if isinstance(value, str) and PARAM_VALUE_RE.fullmatch(value):
-            out[key] = value
-        elif isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-            out[key] = value
-        else:
-            _fail(f"request parameter {key} is not a short id, address, enum or finite number")
-    return out
+    allowed, types = entry.get("params"), entry.get("param_types")
+    if not isinstance(allowed, list) or not isinstance(types, dict) or set(types) != set(allowed):
+        _fail("policy register entry does not type every parameter")
+    if "device" not in allowed:
+        _fail("policy register entry has no device parameter")
+    if set(params) != set(allowed):
+        _fail("request parameter keys differ from the params of the approved playbook")
+    return {key: _typed_value(key, params[key], types[key], resource, alarm_interfaces) for key in params}
 
 
 def _seconds(window):
@@ -710,62 +819,117 @@ def _seconds(window):
     return d * 86400 + h * 3600 + mi * 60 + sec
 
 
-def _counter_deltas(alarm, params):
-    """counter_deltas from the alarm's counterDeltas items.
-
-    ``counter`` from ``name``, ``delta`` unchanged, ``window_s`` from the ISO
-    8601 ``window``; the ``interface`` key is dropped. Only items with no
-    interface, or for the interface the parameters name, are kept. An item
-    whose name or window does not parse is dropped; a delta that is not a
-    finite number fails the State.
-    """
+def _counter_items(alarm):
+    """The alarm's counterDeltas items, every one checked; a malformed item is refused, never dropped."""
     items = alarm.get("counterDeltas")
     if not isinstance(items, list):
         _fail("trigger alarm has no counterDeltas list")
-    wanted = params.get("interface")
     out = []
     for item in items:
         if not isinstance(item, dict):
             _fail("a counterDeltas item is not an object")
         interface = item.get("interface")
-        if interface is not None and wanted is not None and interface != wanted:
-            continue
+        if interface is not None and (not isinstance(interface, str) or not ID_RE.fullmatch(interface)):
+            _fail("a counterDeltas item has a malformed interface")
         name = item.get("name")
+        if not isinstance(name, str) or not CODE_RE.fullmatch(name):
+            _fail("a counterDeltas item has a malformed name")
         seconds = _seconds(item.get("window"))
-        if not isinstance(name, str) or not CODE_RE.fullmatch(name) or seconds is None or not 1 <= seconds <= 86400:
-            continue
+        if seconds is None or not 1 <= seconds <= 86400:
+            _fail(f"counter {name} has a malformed window")
         delta = item.get("delta")
         if isinstance(delta, bool) or not isinstance(delta, (int, float)) or not math.isfinite(delta):
             _fail(f"counter {name} has no finite delta")
+        out.append((interface, name, delta, seconds))
+    return out
+
+
+def _alarm_interfaces(items):
+    return sorted({interface for interface, _, _, _ in items if interface is not None})
+
+
+def _counter_deltas(items, params):
+    """counter_deltas from the checked counterDeltas items.
+
+    ``counter`` from ``name``, ``delta`` unchanged, ``window_s`` from the ISO
+    8601 ``window``; the ``interface`` key is dropped. Only items with no
+    interface, or for the interface the parameters name, are kept. When the
+    parameters name no interface, the alarm's own interface filters (its
+    counters must then name at most one). Two kept items with the same
+    counter name are refused, because Decision could not tell them apart.
+    """
+    wanted = params.get("interface")
+    if wanted is None:
+        named = _alarm_interfaces(items)
+        if len(named) > 1:
+            _fail("the alarm counters name more than one interface and the parameters name none")
+        wanted = named[0] if named else None
+    out = []
+    for interface, name, delta, seconds in items:
+        if interface is not None and interface != wanted:
+            continue
         out.append({"counter": name, "delta": delta, "window_s": seconds})
+    names = [c["counter"] for c in out]
+    if len(set(names)) != len(names):
+        _fail("the kept counter deltas repeat a counter name")
     if len(out) > MAX_COUNTERS:
         _fail("trigger alarm has more than 16 counter deltas")
     return out
 
 
 def _related(record, resource):
-    for rel in record.get("relatedEntity") or []:
-        entity = rel.get("entity") if isinstance(rel, dict) else None
+    """True when the record's relatedEntity list names the resource.
+
+    Both shapes count: ``relatedEntity[].entity.id`` and the TMF621 v4
+    ``relatedEntity[].id``. A relatedEntity that is not a list is refused.
+    """
+    rels = record.get("relatedEntity")
+    if not isinstance(rels, list):
+        _fail(f"record {_safe_id(record)} relatedEntity is not a list")
+    for rel in rels:
+        if not isinstance(rel, dict):
+            continue
+        entity = rel.get("entity")
         if isinstance(entity, dict) and entity.get("id") == resource:
+            return True
+        if rel.get("id") == resource:
             return True
     return False
 
 
+def _safe_id(record):
+    rid = record.get("id") if isinstance(record, dict) else None
+    return rid if isinstance(rid, str) and ID_RE.fullmatch(rid) else "with an unreadable id"
+
+
 def _parse_time(value):
+    """An aware datetime (a naive time is UTC), or None when it does not parse."""
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
-def _rows(records, what):
+def _rows(records, what, resource):
+    """The records of a read filtered by the alarmed resource, every row checked.
+
+    Each row must be an object, name the resource in its relatedEntity list,
+    and carry a known ticketType. Anything else is refused: a row the gate
+    cannot tie to the resource is never dropped silently.
+    """
     if not isinstance(records, list):
         _fail(f"{what} read is not a list")
     for row in records:
         if not isinstance(row, dict):
             _fail(f"a {what} record is not an object")
+        if not _related(row, resource):
+            _fail(f"record {_safe_id(row)} returned for the alarmed resource does not name it")
+        ticket_type = row.get("ticketType")
+        if not isinstance(ticket_type, str) or ticket_type not in TICKET_TYPES:
+            _fail(f"record {_safe_id(row)} has a ticketType the gate does not recognise")
     return records
 
 
@@ -776,9 +940,11 @@ def _recent_change(changes, resource, now, lookback_s):
     match, or a status it does not recognise, is STOP.
     """
     current = _parse_time(now)
+    if now is not None and current is None:
+        _fail("the gate clock (now) does not parse")
     matches = []
-    for row in _rows(changes, "change"):
-        if row.get("ticketType") != CHANGE_TICKET_TYPE or not _related(row, resource):
+    for row in _rows(changes, "change", resource):
+        if row.get("ticketType") != CHANGE_TICKET_TYPE:
             continue
         status = row.get("status")
         if status not in CHANGE_STATES:
@@ -803,8 +969,8 @@ def _recent_change(changes, resource, now, lookback_s):
 def _existing_ticket(tickets, resource):
     """The oldest open ticket on the resource (change records excluded), or None."""
     found = []
-    for row in _rows(tickets, "ticket"):
-        if row.get("ticketType") == CHANGE_TICKET_TYPE or not _related(row, resource):
+    for row in _rows(tickets, "ticket", resource):
+        if row.get("ticketType") == CHANGE_TICKET_TYPE:
             continue
         status = row.get("status")
         if status not in TICKET_STATUSES:
@@ -825,28 +991,34 @@ def _finite(node):
     return True
 
 
-def typed_state(request, alarm, changes, tickets, now=None, lookback_s=DEFAULT_CHANGE_LOOKBACK_S):
-    """The typed Decision State, from the gate's own reads.
+def typed_state(request, alarm, changes, tickets, now=None, lookback_s=DEFAULT_CHANGE_LOOKBACK_S, policy=None):
+    """The typed Decision State, from the gate's own reads and the policy register.
 
     ``alarm`` is the trigger alarm the gate read from TMF642; ``changes`` and
     ``tickets`` are the records it read by that alarm's ``alarmedObject.id``
     (offline both are TMF621 reads; change records have ticketType
-    "change"). From the request only ``capability``, ``risk_class`` and
-    ``parameters`` are kept; its evidence bundle, summary and advisory label
-    are never read. Unknown values in allowed fields become "other"; a
-    missing required field or a hold rule raises AnsibleFilterError, which
-    the role turns into a recorded STOP.
+    "change"). ``policy`` is the gate policy; its ``approved_playbooks``
+    entry for the request's playbook is the register.
+
+    - The alarm's resource must be the device the step writes.
+    - ``capability`` and ``risk_class`` are the register entry's; a request
+      that differs is refused.
+    - Parameter keys must equal the entry's ``params`` and each value must
+      pass its type.
+    - Every returned record must name the resource and carry a known
+      ticketType.
+
+    The request's evidence bundle, summary and advisory label are never
+    read. Unknown values in allowed alarm fields become "other"; any failed
+    check or hold rule raises AnsibleFilterError, which the role turns into a
+    recorded STOP.
     """
     if not isinstance(request, dict):
         _fail("request is not an object")
-    capability = request.get("capability")
-    if not isinstance(capability, str) or not CAPABILITY_RE.fullmatch(capability):
-        _fail("request capability is missing or malformed")
-    risk_class = request.get("risk_class")
-    if risk_class not in RISK_CLASSES:
-        _fail("request risk_class is unknown")
-    params = _parameters(request)
+    _, entry = _register_entry(request, policy)
     resource = alarmed_resource(alarm)
+    counters = _counter_items(alarm)
+    params = _parameters(request, entry, resource, _alarm_interfaces(counters))
     if isinstance(lookback_s, bool) or not isinstance(lookback_s, (int, float)) or not lookback_s > 0:
         _fail("change lookback window must be a positive number of seconds")
 
@@ -869,14 +1041,14 @@ def typed_state(request, alarm, changes, tickets, now=None, lookback_s=DEFAULT_C
     code = code if CODE_RE.fullmatch(code) else "other"
 
     state = {
-        "capability": capability,
-        "risk_class": risk_class,
+        "capability": entry["capability"],
+        "risk_class": entry["risk_class"],
         "parameters": params,
         "probable_cause": probable_cause,
         "perceived_severity": severity,
         "alarm_type": alarm_type,
         "specific_problem_code": code,
-        "counter_deltas": _counter_deltas(alarm, params),
+        "counter_deltas": _counter_deltas(counters, params),
         "cause_class": CAUSE_RULES.get((probable_cause, alarm_type), "other"),
         "recent_change": _recent_change(changes, resource, now, lookback_s),
         "existing_ticket": _existing_ticket(tickets, resource),
@@ -1006,6 +1178,7 @@ class FilterModule:
             "decision_request_systemone": decision_request_systemone,
             "typed_state": typed_state,
             "alarmed_resource": alarmed_resource,
+            "gate_alarm_id": gate_alarm_id,
             "complete_list": complete_list,
             "state_mismatches": state_mismatches,
             "systemone_readout": systemone_readout,

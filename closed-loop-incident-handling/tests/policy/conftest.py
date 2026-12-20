@@ -127,7 +127,8 @@ def state_doc(request_doc) -> dict:
     """The typed Decision State the gate builds for request_doc (no change, no open ticket)."""
     from ansible_collections.telco_blueprints.closed_loop_gate.plugins.filter import gate
 
-    return gate.typed_state(request_doc, trigger_alarm(), [], [], "2026-11-09T10:15:00Z")
+    policy = yaml.safe_load(POLICY_FILE.read_text(encoding="utf-8"))
+    return gate.typed_state(request_doc, trigger_alarm(), [], [], "2026-11-09T10:15:00Z", policy=policy)
 
 
 def register_at(stage: str) -> dict:

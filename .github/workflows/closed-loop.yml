@@ -18,8 +18,9 @@ defaults:
 jobs:
   unit:
     runs-on: ubuntu-latest
-    # ceil(2 x 5.02 min measured) = 11: sync, collections, unit tests, lint, checks
-    timeout-minutes: 16
+    # ceil(2 x 10.5 min measured) = 21: unit tests 9.1 min (make closed-loop-test)
+    # plus about 1.4 min for sync, collections, lint and checks
+    timeout-minutes: 21
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,8 +47,9 @@ jobs:
 
   cores:
     runs-on: ubuntu-latest
-    # ceil(2 x 9.98 min measured) = 20: workflow tests on each ansible-core in CLOSED_LOOP_CORES
-    timeout-minutes: 30
+    # ceil(2 x 24.5 min measured) = 49: workflow tests on each ansible-core in CLOSED_LOOP_CORES
+    # (7.7, 7.9 and 8.8 min on 2.16, 2.18 and 2.20)
+    timeout-minutes: 49
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

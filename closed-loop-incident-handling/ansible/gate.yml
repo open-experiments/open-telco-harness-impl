@@ -26,5 +26,7 @@
     tmf642_url: http://127.0.0.1:8642
     tmf621_url: http://127.0.0.1:8621
     gate_change_lookback_s: 86400
+    # The runner's recorded trigger alarm id; the offline runner records none.
+    gate_trigger_alarm_id: ""
   roles:
     - role: gate
