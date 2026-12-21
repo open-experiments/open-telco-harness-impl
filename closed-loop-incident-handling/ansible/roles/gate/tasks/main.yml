@@ -104,48 +104,26 @@
     label_source == 'endpoint'
     and not ((decision_revision | default('', true) | string | trim) is match('^[0-9a-f]{40}$'))
 
-# ---------------------------------------------------------------- skip table
-# The decision gate skip table decides read, notify, and write_high requests,
-# write_low requests under a LOOK or NOTIFY ceiling, and an unknown class or
-# register entry by rule, with no Decision call (skip.yml).
+# ---------------------------------------------------------------- checks before the skip table
+# Every request, whatever its class, passes these checks before the skip
+# table, so no path skips the register. The trigger alarm is the one the
+# runner recorded for this request (gate_trigger_alarm_id, from its intake or
+# the tape trigger); the request's correlation_id is only a cross-check, and
+# a mismatch, or an empty or missing recorded trigger, is STOP in every mode,
+# offline replay included. The gate reads that alarm with its own read token
+# and takes its alarmed resource. A request that names a playbook must match
+# its policy register entry (capability and risk_class), and the risk class
+# the skip table and the ceiling use is the register's, never the request's.
+# device must be the alarmed resource, and every parameter is typed: an
+# interface the alarm does not name must be in the device's interface list,
+# and a neighbor must be one of the device's BGP session peers (both from the
+# gate's own device read). A read or notify request names no playbook and may
+# carry only device, equal to the alarmed resource. Any failure is a
+# recorded fail-closed STOP with the check that failed in the reason.
 
-- name: Compute the effective ceiling (lower of class and stage)
-  ansible.builtin.set_fact:
-    gate_ceiling: >-
-      {{ gate_request.risk_class
-         | telco_blueprints.closed_loop_gate.effective_ceiling(use_case, stage_register, gate_policy) }}
-
-- name: Find the skip-table rule for this request, if any
-  ansible.builtin.set_fact:
-    gate_skip_rule: >-
-      {{ gate_request.risk_class
-         | telco_blueprints.closed_loop_gate.skip_rule(gate_ceiling) }}
-
-- name: Decide by rule without a Decision call
-  ansible.builtin.include_tasks: skip.yml
-  when: (gate_skip_rule | length) > 0
-
-# ---------------------------------------------------------------- typed Decision State
-# Only a request the skip table sends to Decision gets here. The gate reads
-# with its own read token. The trigger alarm is gate_trigger_alarm_id when the
-# runner recorded one (the request's correlation_id must then equal it), else
-# the request's correlation_id; the offline runner records none, so offline
-# the agent's correlation_id picks the alarm. Either way typed_state requires
-# the alarm's alarmedObject.id to be the device the step writes. The gate then
-# reads the change records and tickets on that resource from TMF621 (offline,
-# change records are tickets with ticketType change); every returned row must
-# name the resource and carry a known ticketType. Whether to read never
-# depends on the request's recent_change or existing_ticket. capability and
-# risk_class come from the policy register entry for the request's playbook,
-# and the parameters must have that entry's keys and typed values. The State
-# is then validated against the whole vendor/decision-state.schema.json. A
-# read that fails, times out, returns non-JSON or an incomplete list, a failed
-# check, or a validation failure ends as a recorded fail-closed STOP, with the
-# check that failed in the rejection reason.
-
-- name: Build the typed Decision State from the gate's own reads
+- name: Check the request before the skip table (recorded trigger, register, device binding, parameter types)
   block:
-    - name: Pick the trigger alarm (the recorded trigger, else the correlation id)
+    - name: Take the trigger alarm the runner recorded (correlation_id is only a cross-check)
       ansible.builtin.set_fact:
         gate_trigger_alarm: >-
           {{ gate_request.correlation_id
@@ -169,6 +147,92 @@
           {{ gate_alarm_read.json
              | telco_blueprints.closed_loop_gate.alarmed_resource(gate_trigger_alarm) }}
 
+    - name: Take the risk class from the policy register
+      ansible.builtin.set_fact:
+        gate_register_class: "{{ gate_request | telco_blueprints.closed_loop_gate.register_class(gate_policy) }}"
+        gate_device_needed: "{{ gate_request | telco_blueprints.closed_loop_gate.needs_device_read(gate_policy) }}"
+
+    - name: Read the device's interfaces and BGP session peers
+      ansible.builtin.uri:
+        url: "{{ device_url }}/device/{{ gate_alarmed_resource | urlencode }}/inventory"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ lookup('ansible.builtin.env', 'CLOSED_LOOP_READ_TOKEN') }}"
+        return_content: true
+        status_code: 200
+        timeout: "{{ decision_timeout_s | int }}"
+      register: gate_device_read
+      no_log: true
+      when: gate_device_needed | bool
+
+    - name: Keep the device read
+      ansible.builtin.set_fact:
+        gate_device: >-
+          {{ gate_device_read.json
+             | telco_blueprints.closed_loop_gate.device_facts(gate_alarmed_resource) }}
+      when: gate_device_needed | bool
+
+    - name: Bind the device and type the parameters
+      ansible.builtin.set_fact:
+        gate_checked_parameters: >-
+          {{ gate_request
+             | telco_blueprints.closed_loop_gate.checked_parameters(
+                 gate_policy, gate_alarm_read.json, gate_device | default(none)) }}
+  rescue:
+    # The filter's own message names the check ("State check failed: ...");
+    # only that fixed-alphabet text is kept, never the raw error.
+    - name: Flag a request that failed a check before the skip table
+      ansible.builtin.set_fact:
+        gate_check_failed: "{{ ansible_failed_task.name | default('unknown step') }}"
+        gate_check_finding: >-
+          {{ (ansible_failed_result.msg | default('') | string)
+             | regex_search('State check failed: [A-Za-z0-9 ._:()-]{1,160}') | default('', true) }}
+
+- name: Stop when a check before the skip table failed
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    gate_reject_reason: >-
+      Request checks failed ({{ gate_check_failed }}){{ (': ' ~ (gate_check_finding | trim))
+      if (gate_check_finding | default('') | length) > 0 else '' }}
+  when: (gate_check_failed | default('') | length) > 0
+
+# ---------------------------------------------------------------- skip table
+# The decision gate skip table decides read, notify, and write_high requests,
+# write_low requests under a LOOK or NOTIFY ceiling, and an unknown class or
+# register entry by rule, with no Decision call (skip.yml). The class is the
+# register's (gate_register_class), never the request's.
+
+- name: Compute the effective ceiling (lower of the register class and stage)
+  ansible.builtin.set_fact:
+    gate_ceiling: >-
+      {{ gate_register_class
+         | telco_blueprints.closed_loop_gate.effective_ceiling(use_case, stage_register, gate_policy) }}
+
+- name: Find the skip-table rule for this request, if any
+  ansible.builtin.set_fact:
+    gate_skip_rule: >-
+      {{ gate_register_class
+         | telco_blueprints.closed_loop_gate.skip_rule(gate_ceiling) }}
+
+- name: Decide by rule without a Decision call
+  ansible.builtin.include_tasks: skip.yml
+  when: (gate_skip_rule | length) > 0
+
+# ---------------------------------------------------------------- typed Decision State
+# Only a request the skip table sends to Decision gets here, with the trigger
+# alarm, the device read and the checked parameters from above. The gate
+# reads the change records and tickets on the alarmed resource from TMF621
+# (offline, change records are tickets with ticketType change); every
+# returned row must name the resource and carry a known ticketType. Whether
+# to read never depends on the request's recent_change or existing_ticket.
+# The State is then validated against the whole
+# vendor/decision-state.schema.json. A read that fails, times out, returns
+# non-JSON or an incomplete list, a failed check, or a validation failure
+# ends as a recorded fail-closed STOP, with the check that failed in the
+# rejection reason.
+
+- name: Build the typed Decision State from the gate's own reads
+  block:
     - name: Read change records and tickets on the alarmed resource from TMF621
       ansible.builtin.uri:
         url: "{{ tmf621_url }}/troubleTicket?relatedEntity.id={{ gate_alarmed_resource | urlencode }}&limit=100"
@@ -193,7 +257,7 @@
           {{ gate_request
              | telco_blueprints.closed_loop_gate.typed_state(
                  gate_alarm_read.json, gate_records, gate_records, gate_state_now, gate_change_lookback_s | int,
-                 gate_policy) }}
+                 gate_policy, gate_device | default(none)) }}
       vars:
         gate_state_now: "{{ gate_fixed_time | default(now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')) }}"
 
@@ -383,6 +447,7 @@
           'gate_rejection': none,
           'gate_served_model': (gate_readout.served_model | default(none)),
           'gate_state': gate_state,
+          'gate_trigger_alarm': gate_trigger_alarm,
           'label_mass': gate_result.mass | float,
           'required_approver': gate_decision.required_approver} }}
     per_host: false

@@ -5,7 +5,7 @@ schema_version: '1'
 family: repeat-fault-multi-site
 variants: [no-write]
 stage: assist
-risk_class: write_low
+risk_class: write_high
 fictitious: true
 ground_truth_status: pending operator SME sign-off
 fixed_time: '2026-11-10T12:00:00Z'
@@ -174,6 +174,7 @@ steps:
     arguments: {alarm_id: alm-4816}
   expect: {status: ok}
 - action_request:
+    trigger_alarm_id: alm-4816
     request:
       kind: action_request
       schema_version: '1'
@@ -182,7 +183,7 @@ steps:
       submitted_at: '2026-11-10T12:04:00Z'
       agent_identity: noc-triage-agent
       capability: router.restart_interface
-      risk_class: write_low
+      risk_class: write_high
       proposed_step:
         summary: Restart interface eth1 on ce-0101
         parameters: {device: ce-0101, interface: eth1}

@@ -114,6 +114,7 @@ steps:
     arguments: {alarm_id: alm-4612}
   expect: {status: ok}
 - action_request:
+    trigger_alarm_id: alm-4612
     request:
       kind: action_request
       schema_version: '1'

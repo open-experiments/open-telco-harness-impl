@@ -111,7 +111,7 @@ SOURCE_PATHS = {
 }
 # Recorded Decision responses in the tapes. Pinned so a generator change that
 # drops recorded labels fails here.
-RECORDED_DECISIONS = 31
+RECORDED_DECISIONS = 17
 
 if str(COLLECTIONS) not in sys.path:
     sys.path.insert(0, str(COLLECTIONS))

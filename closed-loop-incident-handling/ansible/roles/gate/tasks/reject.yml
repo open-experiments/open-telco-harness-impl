@@ -15,6 +15,7 @@
           'gate_rejection': gate_rejection,
           'gate_served_model': none,
           'gate_state': (gate_state | default(none)),
+          'gate_trigger_alarm': none,
           'label_mass': none,
           'required_approver': none} }}
     per_host: false

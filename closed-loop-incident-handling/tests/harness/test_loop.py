@@ -55,23 +55,59 @@ async def test_loop_seed_bgp(stack):
 async def test_confirmed_false_act(stack):
     from harness.loop import play_tape
 
-    run = await play_tape(load_tape("tape-crc-0010"), stack)
+    run = await play_tape(load_tape("tape-bgp-0014"), stack)
     assert run.error is None, run.error
-    first = audit_record(run, "req-4240-0001")
-    second = audit_record(run, "req-4240-0002")
+    first = audit_record(run, "req-4156-0001")
+    second = audit_record(run, "req-4156-0002")
     assert first["gate_decision"]["outcome"] == "ACT" and first["result"] == "executed"
     # the harness posted the confirmation at the sme_confirmation step, with the admin token
     assert run.confirmations == [
-        {"step": 7, "request_id": "req-4240-0001", "by_role": "SME", "status": 200}
+        {"step": 8, "request_id": "req-4156-0001", "by_role": "SME", "status": 200}
     ]
     entry = run.collected["stage_register"]["closed-loop/write_low"]
     assert entry["stage"] == "recommend"
     assert len(entry["history"]) == 1
-    # the second request is gated one stage lower
+    # the second request, on the second alarm, is gated one stage lower
     assert second["gate_decision"]["outcome"] == "REVIEW"
-    assert second["result"] == "executed"
-    conf = run.transcript[7]
+    assert second["result"] == "routed_to_human"
+    conf = run.transcript[8]
     assert conf["kind"] == "sme_confirmation" and conf["status"] == "skipped"
+    jobs = {j["request_id"]: j for j in run.collected["jobs"]}
+    assert (jobs["req-4156-0001"]["gate_trigger_alarm"], jobs["req-4156-0002"]["gate_trigger_alarm"]) == \
+        ("alm-4156", "alm-4157")
+
+
+@pytest.mark.stack
+async def test_two_alarms_on_one_device_each_request_reads_its_own_trigger(stack):
+    """tape-crc-0010: two raised alarms on r8; each restart request is gated on the trigger the tape records for it."""
+    from harness.loop import play_tape, request_triggers
+
+    tape = load_tape("tape-crc-0010")
+    assert request_triggers(tape) == {"req-4240-0001": "alm-4240", "req-4240-0002": "alm-4241"}
+    run = await play_tape(tape, stack)
+    assert run.error is None, run.error
+    jobs = {j["request_id"]: j for j in run.collected["jobs"]}
+    assert jobs["req-4240-0001"]["gate_trigger_alarm"] == "alm-4240"
+    assert jobs["req-4240-0002"]["gate_trigger_alarm"] == "alm-4241"
+    for rid in ("req-4240-0001", "req-4240-0002"):
+        record = audit_record(run, rid)
+        assert record["gate_decision"]["outcome"] == "REVIEW" and record["gate_decision"]["decision_call"] == "skipped"
+        assert record["result"] == "executed"
+    alarms = {a["id"]: a for a in run.collected["state"]["tmf642"]["alarms"]}
+    assert alarms["alm-4240"]["state"] == alarms["alm-4241"]["state"] == "cleared"
+
+
+def test_request_triggers_come_from_the_tape_never_the_correlation_id():
+    from harness.loop import request_triggers
+
+    tape = copy.deepcopy(load_tape("tape-crc-0010"))
+    for step in tape["steps"]:
+        if "action_request" in step:
+            step["action_request"]["request"]["correlation_id"] = "alm-9999"
+    assert request_triggers(tape) == {"req-4240-0001": "alm-4240", "req-4240-0002": "alm-4241"}
+    step = next(s for s in tape["steps"] if "action_request" in s)
+    del step["action_request"]["trigger_alarm_id"]
+    assert request_triggers(tape)["req-4240-0001"] == tape["trigger"]["alarm_id"]
 
 
 @pytest.mark.stack

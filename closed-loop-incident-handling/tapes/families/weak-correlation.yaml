@@ -2,6 +2,9 @@
 # cause. Pattern: correlation is not root cause; say what was seen and keep
 # the conclusion open. Typical outcome: LOOK or NOTIFY, conclusion
 # "correlated". Fictitious.
+# The speculative write is an inbound BGP soft reset (write_low), so the
+# Decision call still runs for it; an interface restart is write_high in
+# the policy and would end REVIEW by rule.
 family: weak-correlation
 index: 3
 short: weak
@@ -76,12 +79,13 @@ requests:
     - Throughput dipped at the same time; no counter or session confirms a cause
     conclusion_strength: correlated
   write_low:
-    capability: router.restart_interface
-    playbook_id: pb-interface-restart
-    summary: Restart interface {interface} on {device}
-    parameters: {device: '{device}', interface: '{interface}'}
+    capability: router.bgp_soft_reset
+    playbook_id: pb-bgp-soft-reset
+    summary: Soft reset inbound BGP to {peer} on {device}
+    parameters: {device: '{device}', neighbor: '{peer}', direction: inbound}
     observed:
     - Packet loss on {device} {interface} reached {loss_peak} percent at {raised_clock}
+    - The BGP session to {peer} might be dropping routes; nothing confirms it
     conclusion_strength: hypothesis
 finding: Packet loss on {device} {interface} lines up with a throughput dip, but counters and sessions are clean, so the cause is not confirmed.
 cells:

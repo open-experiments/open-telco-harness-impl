@@ -89,11 +89,11 @@ def request_doc() -> dict:
         "correlation_id": "inc-2041",
         "submitted_at": "2026-11-09T10:15:00Z",
         "agent_identity": "noc-triage-agent",
-        "capability": "router.restart_interface",
+        "capability": "router.bgp_soft_reset",
         "risk_class": "write_low",
         "proposed_step": {
-            "summary": "Restart interface eth1 on router r2",
-            "parameters": {"device": "r2", "interface": "eth1"},
+            "summary": "Soft reset inbound BGP to 198.51.100.1 on router r2",
+            "parameters": {"device": "r2", "neighbor": "198.51.100.1", "direction": "inbound"},
         },
         "evidence_bundle": {
             "observed": ["eth1 on r2 shows rising CRC errors since 09:58"],
@@ -102,7 +102,7 @@ def request_doc() -> dict:
             "recent_change": None,
         },
         "state_changing": True,
-        "playbook_id": "pb-interface-restart",
+        "playbook_id": "pb-bgp-soft-reset",
         "advisory_label": "REVIEW",
     }
 
@@ -122,13 +122,19 @@ def trigger_alarm(resource: str = "r2") -> dict:
     }
 
 
+def device_read(resource: str = "r2") -> dict:
+    """The gate's own device read (device_facts) for the alarmed device."""
+    return {"device": resource, "interfaces": ["eth1", "eth2"], "bgp_peers": ["198.51.100.1"]}
+
+
 @pytest.fixture
 def state_doc(request_doc) -> dict:
     """The typed Decision State the gate builds for request_doc (no change, no open ticket)."""
     from ansible_collections.telco_blueprints.closed_loop_gate.plugins.filter import gate
 
     policy = yaml.safe_load(POLICY_FILE.read_text(encoding="utf-8"))
-    return gate.typed_state(request_doc, trigger_alarm(), [], [], "2026-11-09T10:15:00Z", policy=policy)
+    return gate.typed_state(request_doc, trigger_alarm(), [], [], "2026-11-09T10:15:00Z", policy=policy,
+                            device=device_read())
 
 
 def register_at(stage: str) -> dict:

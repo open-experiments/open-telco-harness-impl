@@ -3,7 +3,9 @@ argument_specs:
   main:
     short_description: Gate one action request
     description:
-      - Validates the request, applies the decision gate skip table, reads
+      - Validates the request, checks it against the recorded trigger alarm,
+        the policy register, the device binding and the parameter types,
+        then applies the decision gate skip table, reads
         the Decision label from the configured source only where the table
         lets the Decision call run, and publishes the gate decision with
         set_stats.
@@ -90,11 +92,18 @@ argument_specs:
         type: str
         default: ""
         description:
-          - The trigger alarm id the runner recorded for this request, when
-            it keeps one. The gate then reads that alarm and stops a request
-            whose correlation_id differs. Empty (the offline runner records
-            none) means the request's correlation_id picks the alarm, and the
-            alarm-to-device binding is the protection.
+          - The trigger alarm id the runner recorded for this request, from
+            its intake event or the tape trigger, never from the agent. The
+            gate reads that alarm and stops a request whose correlation_id
+            differs. Empty or missing is a fail-closed STOP in every mode,
+            offline replay included; correlation_id is never the lookup key.
+      device_url:
+        type: str
+        default: http://127.0.0.1:8700
+        description:
+          - Device API. Before the skip table the gate reads the alarmed
+            device's interface list and BGP session peers (read token) when
+            the register entry types an interface or a neighbor.
       tmf621_url:
         type: str
         default: http://127.0.0.1:8621

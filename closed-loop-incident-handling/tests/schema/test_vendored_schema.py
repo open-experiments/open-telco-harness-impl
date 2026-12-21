@@ -39,9 +39,9 @@ def test_vendored_schema_hash():
     assert prov["Source path"] == "schemas/decision-gate.schema.json"
 
 
-# The typed Decision State contract, pinned at the docs commit that added it.
-STATE_COMMIT = "077919013b0beb6fc3681a97c63c5f8e69576fc0"
-STATE_SHA256 = "b4449cafceb1174a7496bebd9cbf92e850597af76099b14e5a4ee81f23b2d404"
+# The typed Decision State contract, pinned at the docs commit that states the recorded-trigger gate.
+STATE_COMMIT = "cd8500aea0398458f82dca8c2159ee87c65cf914"
+STATE_SHA256 = "20fcd23ac5762ee24f401bce159a8965b3e1bc5046e6304346fcfe56b37c4f63"
 
 
 def test_vendored_state_schema_hash():

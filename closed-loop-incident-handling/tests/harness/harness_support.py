@@ -73,12 +73,14 @@ def unit_tape() -> dict:
         "stage": "act",
         "risk_class": "write_low",
         "fixed_time": "2026-11-09T10:00:00Z",
-        "fixtures": {"alarms": [{"id": "alm-3107", "alarmedObject": {"id": "pe7"}, "specificProblemCode": "bgp-session-down"}],
+        "fixtures": {"alarms": [{"id": "alm-3107", "alarmedObject": {"id": "pe7"}, "perceivedSeverity": "major",
+                                 "specificProblemCode": "bgp-session-down"}],
                      "tickets": [], "devices": {"pe7": {}}, "faults": {}},
         "trigger": {"event": "alarmCreateEvent", "alarm_id": "alm-3107"},
         "steps": [
             {"tool_call": {"server": "tmf642", "tool": "get_alarm", "arguments": {"id": "alm-3107"}}, "expect": {"status": "ok"}},
             {"action_request": {
+                "trigger_alarm_id": "alm-3107",
                 "request": {"request_id": "req-3107-0001", "correlation_id": "alm-3107", "risk_class": "write_low",
                             "capability": "router.bgp_soft_reset",
                             "state_changing": True, "playbook_id": "pb-bgp-soft-reset",
@@ -134,11 +136,12 @@ UNIT_STATE = {
 }
 
 
-def unit_job(outcome="ACT", result="executed", summary=EXECUTED, nodes=None, gate_state=UNIT_STATE):
+def unit_job(outcome="ACT", result="executed", summary=EXECUTED, nodes=None, gate_state=UNIT_STATE,
+             gate_trigger_alarm="alm-3107"):
     return {
         "failure_first_summary": summary, "job_id": "job-0001", "request_id": "req-3107-0001", "outcome": outcome,
         "result": result, "status": "successful", "gate_decision": {"outcome": outcome},
-        "gate_state": copy.deepcopy(gate_state), "approval": None,
+        "gate_state": copy.deepcopy(gate_state), "gate_trigger_alarm": gate_trigger_alarm, "approval": None,
         "nodes": nodes if nodes is not None else [
             {"identifier": "gate", "type": "job", "status": "successful", "launched": True},
             {"identifier": "run", "type": "job", "status": "successful", "launched": True},

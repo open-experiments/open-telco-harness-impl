@@ -104,7 +104,7 @@ def test_tape_paths_accepts_a_comma_list_and_defaults_to_all():
     assert [p.name for p in smoke] == [s.rsplit("/", 1)[-1] for s in smoke_tapes()]
     everything = tape_paths(None)
     assert len(everything) == 72
-    assert len(tape_paths("tapes/generated/tape-crc-000*.yaml")) == 8
+    assert len(tape_paths("tapes/generated/tape-crc-000*.yaml")) == 7
 
 
 # ---------------------------------------------------------------- stack runs

@@ -76,7 +76,7 @@ ALARMS = [
 
 PLAYBOOK_PARAMS = {
     "pb-bgp-soft-reset": ("router.bgp_soft_reset", "write_low", {"device": "pe7", "neighbor": "192.0.2.2", "direction": "inbound"}, "Soft reset BGP neighbor 192.0.2.2 on pe7"),
-    "pb-interface-restart": ("router.restart_interface", "write_low", {"device": "pe7", "interface": "eth1"}, "Restart interface eth1 on pe7"),
+    "pb-interface-restart": ("router.restart_interface", "write_high", {"device": "pe7", "interface": "eth1"}, "Restart interface eth1 on pe7"),
     "pb-traffic-drain": ("router.traffic_drain", "write_high", {"device": "pe7"}, "Traffic drain on pe7 before maintenance"),
 }
 
@@ -148,12 +148,19 @@ def gate_decision(request: dict, outcome: str) -> dict:
     return decision
 
 
-def gate_artifacts(request: dict, outcome: str) -> dict:
+def gate_artifacts(request: dict, outcome: str, trigger="correlation") -> dict:
+    """The gate job's published artifacts; gate_trigger_alarm is the recorded trigger it read.
+
+    By default the trigger is the request's correlation_id (the gate stops a
+    request whose correlation_id differs); pass another id or None to test a
+    downstream job against a different or missing trigger.
+    """
     decision = gate_decision(request, outcome)
     return {
         "gate_decision": decision,
         "gate_outcome": outcome,
         "gate_rejection": None,
+        "gate_trigger_alarm": request["correlation_id"] if trigger == "correlation" else trigger,
         "label_mass": 1.0,
         "required_approver": decision["required_approver"],
     }

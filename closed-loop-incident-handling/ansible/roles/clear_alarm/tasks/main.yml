@@ -1,8 +1,14 @@
 ---
-- name: Read the device and trigger alarm from the request
+# The alarm cleared is the trigger alarm the gate read (gate_trigger_alarm,
+# the runner's recorded trigger for this request), never the request's
+# correlation_id on its own: a request whose correlation_id differs, or a run
+# with no recorded trigger, is refused and the clear is recorded as failed.
+- name: Read the device from the request and the trigger alarm from the gate
   ansible.builtin.set_fact:
     clear_alarm_device: "{{ action_request | telco_blueprints.closed_loop_gate.safe_device }}"
-    clear_alarm_id: "{{ action_request | telco_blueprints.closed_loop_gate.trigger_alarm_id }}"
+    clear_alarm_id: >-
+      {{ (gate_trigger_alarm | default(none))
+         | telco_blueprints.closed_loop_gate.recorded_alarm_id(action_request) }}
 
 - name: Clear the alarm
   block:
@@ -14,6 +20,13 @@
           - (verify.status | default('')) == 'success'
           - (clear_alarm_device | length) > 0
         fail_msg: The alarm is cleared only after verify passed
+        quiet: true
+
+    - name: Require the trigger alarm the gate read (the recorded trigger)
+      ansible.builtin.assert:
+        that:
+          - (clear_alarm_id | length) > 0
+        fail_msg: The alarm clear needs the gate's recorded trigger alarm, equal to the request's correlation_id
         quiet: true
 
     - name: Post the ClearAlarm task
@@ -36,7 +49,6 @@
         timeout: "{{ decision_timeout_s | default(10) | int }}"
       register: clear_alarm_http
       no_log: true
-      when: (clear_alarm_id | length) > 0
 
     - name: Require that the trigger alarm was cleared
       ansible.builtin.assert:
@@ -44,11 +56,10 @@
           - (clear_alarm_http.json.clearedAlarm | map(attribute='id') | list) == [clear_alarm_id]
         fail_msg: The clear request matched no raised alarm
         quiet: true
-      when: (clear_alarm_id | length) > 0
 
     - name: Publish the alarm clear
       ansible.builtin.set_stats:
-        data: "{{ {'alarm_clear': {'status': 'success' if (clear_alarm_id | length) > 0 else 'skipped'}} }}"
+        data: "{{ {'alarm_clear': {'status': 'success'}} }}"
         per_host: false
   rescue:
     - name: Publish the failed alarm clear

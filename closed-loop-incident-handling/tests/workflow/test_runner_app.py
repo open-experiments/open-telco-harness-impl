@@ -13,6 +13,8 @@ from starlette.testclient import TestClient
 from wf_support import CLOSED_LOOP_ROOT, FIXTURE_PROJECT, SAMPLE_REQUEST, serve_app
 
 APPROVE = {"decided_by_role": "approver", "decision": "approve", "decided_at": "2026-11-09T10:20:00Z"}
+# The intake's record of each request's trigger alarm (the tape trigger in the replay).
+TRIGGERS = {f"req-3107-{n}": SAMPLE_REQUEST["correlation_id"] for n in range(2001, 2012)}
 
 
 def _req(rid: str, **changes) -> dict:
@@ -51,7 +53,8 @@ def client(tokens, inbox, audit_store, records, tmp_path):
     prof = dataclasses.replace(
         prof,
         services={**prof.services, "inbox_url": inbox.url, "audit_url": audit_store,
-                  "tmf642_url": records.urls["tmf642"], "tmf621_url": records.urls["tmf621"]},
+                  "tmf642_url": records.urls["tmf642"], "tmf621_url": records.urls["tmf621"],
+                  "device_url": records.urls["device"]},
         extra_vars={"standin_fail_requests": {"verify": ["req-3107-2002"]}},
         tape_set_version="tapes-test-0001",
     )
@@ -60,7 +63,8 @@ def client(tokens, inbox, audit_store, records, tmp_path):
         c.tokens = tokens
         c.audit_url = audit_store
         every_class_at_act = {f"closed-loop/{k}": "act" for k in ("read", "notify", "write_low", "write_high")}
-        r = c.post("/admin/reset", json={"stage_register_overrides": every_class_at_act}, headers=h(c, "admin"))
+        r = c.post("/admin/reset", json={"stage_register_overrides": every_class_at_act, "triggers": TRIGGERS},
+                   headers=h(c, "admin"))
         assert r.status_code == 200, r.text
         yield c
 
@@ -163,7 +167,8 @@ def test_failure_first_multi_request(client, inbox, label_body):
 
 def test_confirm_false_act(client, inbox, label_body):
     rid = "req-3107-2005"
-    r = client.post("/admin/reset", json={"stage_register_overrides": {"closed-loop/write_low": "act"}}, headers=h(client, "admin"))
+    r = client.post("/admin/reset", json={"stage_register_overrides": {"closed-loop/write_low": "act"}, "triggers": TRIGGERS},
+                    headers=h(client, "admin"))
     assert r.status_code == 200, r.text
     inbox.load(labels={rid: label_body("ACT")})
     body = client.post("/trigger", json=_req(rid), headers=h(client, "runner")).json()
@@ -183,7 +188,7 @@ def test_confirm_false_act(client, inbox, label_body):
     assert entry["history"][-1]["by_role"] == "SME"
     assert reg["closed-loop/notify"]["stage"] == "shadow"
 
-    r = client.post("/admin/reset", json={}, headers=h(client, "admin"))
+    r = client.post("/admin/reset", json={"triggers": TRIGGERS}, headers=h(client, "admin"))
     assert r.status_code == 200
     reg = client.get("/admin/stage-register", headers=h(client, "admin")).json()
     assert reg["closed-loop/write_low"] == {"stage": "shadow", "history": []}
@@ -197,3 +202,69 @@ def test_admin_routes_need_admin(client):
     assert client.post("/admin/reset", json={}, headers=h(client, "runner")).status_code == 403
     bad = client.post("/admin/reset", json={"stage_register_overrides": {"closed-loop/write_low": "turbo"}}, headers=h(client, "admin"))
     assert bad.status_code == 400
+
+
+# ---------------------------------------------------------------- recorded trigger alarms
+
+
+def test_runner_passes_the_recorded_trigger_to_the_gate(client, inbox, label_body):
+    """The intake records the trigger per request; the runner passes it as gate_trigger_alarm_id."""
+    st = client.app.state.runner
+    assert st.workflow_vars(_req("req-3107-2003"))["gate_trigger_alarm_id"] == SAMPLE_REQUEST["correlation_id"]
+    # Never read from the request: a request_id with no record gets "", whatever its correlation_id says.
+    assert st.workflow_vars(_req("req-3107-2999"))["gate_trigger_alarm_id"] == ""
+    inbox.load(labels={"req-3107-2003": label_body("LOOK")})
+    body = client.post("/trigger", json=_req("req-3107-2003"), headers=h(client, "runner")).json()
+    job = client.get(f"/jobs/{body['job_id']}", headers=h(client, "read")).json()
+    assert job["gate_trigger_alarm"] == SAMPLE_REQUEST["correlation_id"]
+
+
+def test_a_request_with_no_recorded_trigger_is_stop(client, inbox, label_body):
+    rid = "req-3107-2999"
+    inbox.load(labels={rid: label_body("ACT")})
+    body = client.post("/trigger", json=_req(rid), headers=h(client, "runner")).json()
+    assert (body["outcome"], body["result"]) == ("STOP", "blocked")
+
+
+def test_admin_triggers_records_per_request_and_needs_admin(client, inbox, label_body):
+    rid = "req-3107-2998"
+    assert client.post("/admin/triggers", json={rid: "inc-3107"}, headers=h(client, "runner")).status_code == 403
+    assert client.post("/admin/triggers", json={rid: "inc 3107; drop"}, headers=h(client, "admin")).status_code == 400
+    assert client.post("/admin/triggers", json=[rid], headers=h(client, "admin")).status_code == 400
+    r = client.post("/admin/triggers", json={rid: "inc-3107"}, headers=h(client, "admin"))
+    assert r.status_code == 200 and r.json()["recorded"] == 1
+    assert client.app.state.runner.workflow_vars(_req(rid))["gate_trigger_alarm_id"] == "inc-3107"
+    bad = client.post("/admin/reset", json={"triggers": {rid: 7}}, headers=h(client, "admin"))
+    assert bad.status_code == 400
+
+
+def test_live_profile_passes_the_recorded_trigger_to_the_gate_node(tmp_path):
+    """Live wiring: with config/live.example.yml the runner hands the gate node the recorded trigger.
+
+    The intake records it (POST /admin/triggers); the gate node's extra vars carry it, and a request with no
+    record carries "" (which the gate turns into STOP).
+    """
+    from runner.app import RunnerState
+    from runner.graph import load_graph, run_workflow
+    from runner.profile import load_profile
+
+    env = {"CLOSED_LOOP_DECISION_ENDPOINT": "http://127.0.0.1:9", "CLOSED_LOOP_DECISION_MODEL": "otel-decision",
+           "CLOSED_LOOP_DECISION_REVISION": "0123456789abcdef0123456789abcdef01234567"}
+    prof = load_profile(CLOSED_LOOP_ROOT / "config" / "live.example.yml", environ=env)
+    assert prof.label_source == "endpoint"
+    graph = load_graph(prof.workflow_file)
+    st = RunnerState(prof, prof.project_dir, tmp_path, graph)
+    st.triggers = {"req-3107-3001": "alm-3107"}
+    seen = {}
+
+    def launcher(playbook, extravars):
+        seen.setdefault(playbook, []).append(extravars)
+        return 0, "successful", {"gate_outcome": "STOP", "gate_decision": None,
+                                 "gate_rejection": {"reason": "test", "request_id": extravars["action_request"]["request_id"]}}
+
+    for rid, corr in (("req-3107-3001", "alm-3107"), ("req-3107-3002", "alm-3107")):
+        req = _req(rid, correlation_id=corr)
+        run_workflow(graph, st.workflow_vars(req), project_dir=prof.project_dir, private_root=tmp_path,
+                     node_mode="inline", launcher=launcher)
+    gate_calls = seen["gate.yml"]
+    assert [ev["gate_trigger_alarm_id"] for ev in gate_calls] == ["alm-3107", ""]

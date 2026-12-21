@@ -31,13 +31,19 @@ decision:
   logprobs: true                  # Decision 2.0 only; 2.5 returns probabilities itself
 
 services:
-  # The gate job reads tmf642_url (the trigger alarm) and tmf621_url (change
-  # records and open tickets on the alarm's alarmedObject.id) with the read
-  # token to build the typed Decision State. The runner records no trigger
-  # alarm, so the agent's correlation_id picks the alarm; that alarm's
-  # alarmedObject.id must be the device the step writes, or the request is
-  # STOP. Capability, risk class and parameter types come from the policy
-  # register.
+  # Before the skip table the gate job reads, with the read token, the trigger
+  # alarm the runner recorded for the request (tmf642_url) and, when the
+  # register entry types an interface or a neighbor, the device's interface
+  # list and BGP session peers (device_url). Capability, risk class (the one
+  # the skip table uses) and parameter types come from the policy register,
+  # and parameters.device must be the alarm's alarmedObject.id. For a request
+  # the skip table sends to Decision it also reads change records and open
+  # tickets on that resource (tmf621_url) to build the typed Decision State.
+  #
+  # Recorded trigger: the harness records each request's trigger alarm from
+  # the tape (the step's trigger_alarm_id) in the runner before the tape runs;
+  # the runner passes it to the gate as gate_trigger_alarm_id. A request with
+  # no recorded trigger, or whose correlation_id differs from it, is STOP.
   inbox_url: http://127.0.0.1:8720
   audit_url: http://127.0.0.1:8730
   tmf642_url: http://127.0.0.1:8642

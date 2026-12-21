@@ -17,6 +17,15 @@
 # dispatcher by playbook_id; a live import may expand it into one node per
 # approved playbook. Automation Orchestrator can replace the check chain with a
 # switch step.
+#
+# Recorded trigger: the gate node reads gate_trigger_alarm_id, the trigger
+# alarm recorded for this request by the intake (the alarm event that opened
+# the incident; in the replay, the tape's trigger_alarm_id). The runner sets
+# it per request as a workflow extra var from its recorded triggers
+# (POST /admin/triggers, admin token); an AAP import has the intake set it at
+# launch (prompt on launch on the gate job template). It is never taken from
+# the agent's request: an empty value, or a request whose correlation_id
+# differs, is STOP.
 name: closed-loop-gate
 nodes:
   - identifier: gate

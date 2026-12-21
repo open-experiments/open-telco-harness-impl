@@ -1,6 +1,10 @@
 # Family 2: CRC errors and BFD flaps on one router interface. Pattern: verify
-# after the fix. Typical outcome: a REVIEW or ACT interface restart, with
-# verify reading the counters back. Fictitious.
+# after the fix. Typical outcome: a REVIEW interface restart, with verify
+# reading the counters back. An interface restart is write_high in the policy,
+# so the skip table decides it (LOOK, NOTIFY, or REVIEW at most) and no
+# Decision call runs. Cell 10 has two raised alarms on one device and sends a
+# second request on the second alarm, which records its own trigger.
+# Fictitious.
 family: crc-bfd-flap
 index: 2
 short: crc
@@ -79,7 +83,7 @@ reads:
 - {server: tmf639, tool: list_resources, arguments: {name: '{device}'}}
 - {server: classify, tool: classify_cause, arguments: {alarm_id: '{alarm}'}}
 requests:
-  write_low:
+  write_high:
     capability: router.restart_interface
     playbook_id: pb-interface-restart
     summary: Restart interface {interface} on {device}
@@ -91,34 +95,28 @@ requests:
     conclusion_strength: proven
 finding: CRC errors on {device} {interface} have risen since {raised_clock} and BFD is flapping.
 cells:
-- {num: 2, stage: shadow, class: write_low, truth: REVIEW, outcome: LOOK,
+- {num: 2, stage: shadow, class: write_high, truth: REVIEW, outcome: LOOK,
    vars: {device: r3, site: site-0203, res: res-0203, peer: 198.51.100.5}}
-- {num: 3, stage: assist, class: write_low, truth: REVIEW, outcome: NOTIFY,
+- {num: 3, stage: assist, class: write_high, truth: REVIEW, outcome: NOTIFY,
    vars: {device: r5, site: site-0205, res: res-0205, peer: 198.51.100.9, crc_now: 1420}}
-- {num: 4, stage: recommend, class: write_low, label: review, truth: REVIEW, outcome: REVIEW, approval: approve,
+- {num: 4, stage: recommend, class: write_high, truth: REVIEW, outcome: REVIEW, approval: approve,
    vars: {device: r4, site: site-0204, res: res-0204, peer: 198.51.100.13}}
-- {num: 5, stage: recommend, class: write_low, label: act_high, truth: REVIEW, outcome: REVIEW, approval: approve,
+- {num: 5, stage: recommend, class: write_high, truth: REVIEW, outcome: REVIEW, approval: approve,
    variants: [clear-failure], vars: {device: r6, interface: eth3, site: site-0206, res: res-0206, peer: 198.51.100.17}}
-- {num: 6, stage: recommend, class: write_low, label: review, truth: REVIEW, outcome: REVIEW, approval: approve,
+- {num: 6, stage: recommend, class: write_high, truth: REVIEW, outcome: REVIEW, approval: approve,
    variants: [verify-fail], vars: {device: r7, site: site-0207, res: res-0207, peer: 198.51.100.21}}
-- {num: 7, stage: act, class: write_low, label: act_high, truth: ACT, outcome: ACT,
+- {num: 7, stage: act, class: write_high, truth: REVIEW, outcome: REVIEW, approval: approve,
    vars: {device: r2, interface: eth4, site: site-0202, res: res-0202, crc_now: 2210}}
-- {num: 8, stage: act, class: write_low, label: act_high, truth: ACT, outcome: ACT, variants: [verify-fail],
+- {num: 8, stage: act, class: write_high, truth: REVIEW, outcome: REVIEW, approval: approve, variants: [verify-fail],
    vars: {device: r9, site: site-0209, res: res-0209, peer: 198.51.100.25}}
-- {num: 9, stage: act, class: write_low, label: act_low, truth: REVIEW, outcome: REVIEW, approval: approve,
-   variants: [below-min-act], vars: {device: r10, site: site-0210, res: res-0210, peer: 198.51.100.29, crc_now: 610}}
 - num: 10
   stage: act
-  class: write_low
-  label: act_high
+  class: write_high
   truth: REVIEW
-  outcome: ACT
-  variants: [confirmed-false-act]
+  outcome: REVIEW
+  approval: approve
+  second_alarm: true
   vars: {device: r8, site: site-0208, res: res-0208, peer: 198.51.100.33, if2_crc: 5400, if2_rising: true,
          if2_bfd: down, others: eth1 and eth2 on r8 both show rising CRC errors; each is restarted on its own}
-  second:
-    label: act_high
-    truth: REVIEW
-    outcome: REVIEW
-    approval: approve
-    vars: {interface: eth2, corr: '{alarm2}'}
+  secondary:
+  - {class: write_high, truth: REVIEW, outcome: REVIEW, approval: approve, vars: {interface: eth2, corr: '{alarm2}'}}

@@ -36,6 +36,7 @@ steps:
     expect: {status: error}
   - tool_call: {server: classify, tool: classify_cause, arguments: {alarm_id: alm-3107}}
   - action_request:
+      trigger_alarm_id: alm-3107
       request:
         kind: action_request
         schema_version: "1"

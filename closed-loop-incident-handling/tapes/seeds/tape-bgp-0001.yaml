@@ -135,6 +135,7 @@ steps:
   expect:
     status: ok
 - action_request:
+    trigger_alarm_id: alm-3107
     request:
       kind: action_request
       schema_version: '1'
@@ -164,6 +165,7 @@ steps:
       outcome: NOTIFY
       result: no_change
 - action_request:
+    trigger_alarm_id: alm-3107
     request:
       kind: action_request
       schema_version: '1'

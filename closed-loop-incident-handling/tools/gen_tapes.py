@@ -11,10 +11,17 @@ written here.
 
 Each tape is self-checked before it is written:
 
+- every request records its own trigger alarm (trigger_alarm_id: the tape
+  trigger, or the second alarm a later request answers), and passes the
+  checks the gate role runs before the skip table, with the collection's own
+  filters: the recorded trigger equals the correlation_id and is still
+  raised, the risk class comes from the policy register, device is the
+  alarmed resource, and every parameter is typed against the device fixture
+  (interface list and BGP peers); a tape the gate would stop there is refused;
 - every request is gated with the collection's own label_readout,
-  effective_ceiling, and decide at the stage in force at that step (after any
-  earlier sme_confirmation demotion); a tape whose gate outcome differs from
-  the cell's intended outcome is refused;
+  effective_ceiling (on the register class), and decide at the stage in force
+  at that step (after any earlier sme_confirmation demotion); a tape whose gate
+  outcome differs from the cell's intended outcome is refused;
 - the tape validates against schemas/tape.schema.json and each request
   against the vendored decision-gate schema;
 - for every request whose Decision call runs, the typed Decision State the
@@ -225,7 +232,9 @@ def tape_vars(family: dict, cell: dict) -> dict:
         "change_time": f"{date}T{hour - 1:02d}:15:00Z",
         "change_clock": f"{hour - 1:02d}:15",
         "earlier_time": f"2026-11-{day - 1:02d}T16:40:00Z",
-        "when_second": bool(cell.get("second")),
+        # The second alarm fixture: for a second request after a confirmation, or
+        # a secondary request that answers it (second_alarm).
+        "when_second": bool(cell.get("second")) or bool(cell.get("second_alarm")),
         "when_empty_topology": bool(cell.get("empty_topology")),
     }
     v.update(copy.deepcopy(family.get("defaults") or {}))
@@ -380,27 +389,64 @@ def _object_state(device_state: dict, req: dict, fixed: bool) -> dict:
     raise GenerationError(f"unknown playbook {pb}")
 
 
-def tape_state(fixtures: dict, request: dict, now: str, created: tuple = ()) -> dict:
+def _device_read(fixtures: dict, resource: str) -> dict:
+    """The device inventory read the gate makes (interface names and BGP peers) from the device fixture."""
+    dev = (fixtures.get("devices") or {}).get(resource)
+    if not isinstance(dev, dict):
+        raise GenerationError(f"no device fixture for the alarmed resource {resource}")
+    body = {"device": resource, "interfaces": sorted((dev.get("interfaces") or {}).keys()),
+            "bgp_peers": sorted(((dev.get("bgp") or {}).get("neighbors") or {}).keys())}
+    return gate.device_facts(body, resource)
+
+
+def _trigger_alarm(fixtures: dict, request: dict, trigger: str) -> dict:
+    alarms = {a["id"]: a for a in fixtures["alarms"]}
+    alarm = alarms.get(trigger)
+    if alarm is None:
+        raise GenerationError(f"{request['request_id']}: no trigger alarm {trigger} in the fixtures")
+    return {"state": "raised", **alarm}
+
+
+def pre_checks(fixtures: dict, request: dict, trigger: str, policy: dict) -> tuple:
+    """(register class, device read or None): the checks the gate role runs before the skip table.
+
+    Raises GenerationError when the gate would stop there: correlation_id
+    not the recorded trigger, no such alarm, a register mismatch, an unbound
+    device or an untyped parameter.
+    """
+    try:
+        gate.gate_alarm_id(request.get("correlation_id"), trigger)
+        alarm = _trigger_alarm(fixtures, request, trigger)
+        resource = gate.alarmed_resource(alarm, trigger)
+        cls = gate.register_class(request, policy)
+        device = _device_read(fixtures, resource) if gate.needs_device_read(request, policy) else None
+        gate.checked_parameters(request, policy, alarm, device)
+    except gate.AnsibleFilterError as exc:
+        raise GenerationError(f"{request['request_id']}: the gate would stop before the skip table ({exc})") from None
+    return cls, device
+
+
+def tape_state(fixtures: dict, request: dict, now: str, created: tuple = (), trigger: str = None) -> dict:
     """The typed Decision State the gate role builds for this request from the tape's mocks.
 
-    The gate reads the trigger alarm (offline, the correlation id is the
-    trigger alarm id) and the TMF621 records on its alarmed resource, and
-    checks the request against the policy register; the mocks fill the
-    defaults set here. ``created`` adds tickets the notify job
-    created earlier in the tape. Raises GenerationError when the gate would
-    stop instead (no trigger alarm, or a State the gate refuses).
+    The gate reads the trigger alarm the runner recorded for the request
+    (``trigger``, the step's trigger_alarm_id), the device read, and the
+    TMF621 records on the alarm's alarmed resource, and checks the request
+    against the policy register; the mocks fill the defaults set here.
+    ``created`` adds tickets the notify job created earlier in the tape.
+    Raises GenerationError when the gate would stop instead (no trigger
+    alarm, or a State the gate refuses).
     """
-    alarms = {a["id"]: a for a in fixtures["alarms"]}
-    alarm = alarms.get(request["correlation_id"])
-    if alarm is None:
-        raise GenerationError(f"{request['request_id']}: no trigger alarm {request['correlation_id']} in the fixtures")
+    trigger = trigger or request["correlation_id"]
+    _, device = pre_checks(fixtures, request, trigger, load_policy())
+    alarm = _trigger_alarm(fixtures, request, trigger)
     resource = (alarm.get("alarmedObject") or {}).get("id")
     # The TMF621 mock returns only the rows whose relatedEntity[].entity.id is the resource.
     records = [r for r in [{"status": "acknowledged", **t} for t in fixtures.get("tickets") or []] + list(created)
                if any(isinstance(rel, dict) and (rel.get("entity") or {}).get("id") == resource
                       for rel in (r.get("relatedEntity") or []))]
     try:
-        state = gate.typed_state(request, {"state": "raised", **alarm}, records, records, now, policy=load_policy())
+        state = gate.typed_state(request, alarm, records, records, now, policy=load_policy(), device=device)
     except gate.AnsibleFilterError as exc:
         raise GenerationError(f"{request['request_id']}: the gate would refuse the State ({exc})") from None
     errors = sorted(e.message for e in STATE_VALIDATOR.iter_errors(state))
@@ -497,8 +543,13 @@ def build_tape(family: dict, cell: dict, policy: dict) -> dict:
             )
         advisory = "ACT" if (plan["role"] == "main" and "advisory-ignored" in variants) else plan["truth"]
         req = _request(family, plan["class"], rv, rid, 2 + 2 * k, ticket_known, change_ref, advisory)
-        ceiling = gate.effective_ceiling(req["risk_class"], USE_CASE, register, policy)
-        rule = gate.skip_rule(req["risk_class"], ceiling)
+        # The tape's own record of this request's trigger alarm (the harness records it in the runner).
+        trigger = rv.get("corr", rv["alarm"])
+        if end_alarms.get(trigger) == "cleared":
+            raise GenerationError(f"{tape_id} {rid}: trigger alarm {trigger} is already cleared, so the gate would stop")
+        register_cls, _ = pre_checks(fixtures, req, trigger, policy)
+        ceiling = gate.effective_ceiling(register_cls, USE_CASE, register, policy)
+        rule = gate.skip_rule(register_cls, ceiling)
         if rule:
             # The skip table decides: no Decision call, so no recorded label.
             if plan.get("label") is not None:
@@ -511,10 +562,7 @@ def build_tape(family: dict, cell: dict, policy: dict) -> dict:
         else:
             if plan.get("label") is None:
                 raise GenerationError(f"{tape_id} {rid}: the Decision call runs (ceiling {ceiling}), so the cell needs a label")
-            corr = req["correlation_id"]
-            if end_alarms.get(corr) == "cleared":
-                raise GenerationError(f"{tape_id} {rid}: trigger alarm {corr} is already cleared, so the gate would stop")
-            tape_state(fixtures, req, v["fixed_time"], tuple(created_tickets))
+            tape_state(fixtures, req, v["fixed_time"], tuple(created_tickets), trigger)
             decision_body = recorded_decision(rid, plan["label"], letter_map)
             readout = gate.label_readout(decision_body, letter_map)
             decision = gate.decide(readout, ceiling, policy)
@@ -614,7 +662,7 @@ def build_tape(family: dict, cell: dict, policy: dict) -> dict:
         if req["evidence_bundle"]["existing_ticket"] and req["evidence_bundle"]["existing_ticket"] not in reuse:
             reuse.append(req["evidence_bundle"]["existing_ticket"])
 
-        step = {"request": req}
+        step = {"trigger_alarm_id": trigger, "request": req}
         if decision_body is not None:
             step["recorded_decision"] = decision_body
         step.update({"ground_truth_label": plan["truth"], "expected": {"outcome": outcome, "result": result}})

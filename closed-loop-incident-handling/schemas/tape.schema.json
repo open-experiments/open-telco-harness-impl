@@ -215,9 +215,13 @@
     "action_request_step": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["request", "ground_truth_label", "expected"],
+      "required": ["trigger_alarm_id", "request", "ground_truth_label", "expected"],
       "description": "One action request. recorded_decision is present exactly when the decision gate skip table lets the Decision call run (a write_low request under a REVIEW or ACT ceiling); the generator and the tape tests enforce it.",
       "properties": {
+        "trigger_alarm_id": {
+          "$ref": "#/$defs/fid",
+          "description": "The trigger alarm the tape records for this request: the tape trigger, or the second alarm a later request answers. The harness records it in the runner as the request's trigger, and the gate reads it as gate_trigger_alarm_id; the request's correlation_id is only a cross-check and is never read for this."
+        },
         "request": {
           "type": "object",
           "description": "An action_request message, validated in full against the vendored gate schema. Here only the glossary rule is checked: state_changing is true exactly for write_low and write_high requests.",

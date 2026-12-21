@@ -87,10 +87,23 @@ SKIPPED = {
 }
 
 
+def request_for_class(sample: dict, risk_class: str) -> dict:
+    """A request whose class matches the policy register (the gate checks it before the skip table)."""
+    if risk_class in ("read", "notify"):
+        capability = "noc.record_finding" if risk_class == "read" else "noc.notify"
+        return {**sample, "risk_class": risk_class, "state_changing": False, "capability": capability,
+                "playbook_id": None, "proposed_step": {"summary": "Note on pe7", "parameters": {"device": "pe7"}}}
+    if risk_class == "write_high":
+        return {**sample, "risk_class": "write_high", "capability": "router.traffic_drain",
+                "playbook_id": "pb-traffic-drain",
+                "proposed_step": {"summary": "Drain pe7", "parameters": {"device": "pe7"}}}
+    return dict(sample)
+
+
 @pytest.mark.parametrize(("risk_class", "stage"), sorted(SKIPPED))
 def test_gate_skip_table_needs_no_label(risk_class, stage, gate_vars, run_playbook, sample_request):
     # No label is loaded: a gate that asked for one would get a 404 and STOP.
-    req = {**sample_request, "risk_class": risk_class, "state_changing": risk_class in ("write_low", "write_high")}
+    req = request_for_class(sample_request, risk_class)
     res = run_playbook("gate.yml", gate_vars(req, stage=stage))
     assert res.rc == 0, res.stdout
     gd = res.artifacts["gate_decision"]
@@ -104,7 +117,7 @@ def test_gate_skip_table_needs_no_label(risk_class, stage, gate_vars, run_playbo
 
 def test_gate_skip_never_calls_the_endpoint(fake_decision, gate_vars, run_playbook, sample_request, label_body):
     fake_decision.body = label_body("ACT")
-    req = {**sample_request, "risk_class": "write_high"}
+    req = request_for_class(sample_request, "write_high")
     ev = gate_vars(req, label_source="endpoint", decision_endpoint=fake_decision.url)
     res = run_playbook("gate.yml", ev, envvars={"CLOSED_LOOP_DECISION_TOKEN": "decision-test-token"})
     assert res.rc == 0, res.stdout

@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 from .conftest import CLOSED_LOOP_ROOT, TAPES_DIR, load_yaml
 
@@ -87,12 +88,44 @@ def test_refuses_a_tape_whose_gate_outcome_differs():
     gen = _module()
     families = gen.load_families(TAPES_DIR / "families")
     policy = gen.load_policy()
-    family = next(f for f in families if f["family"] == "crc-bfd-flap")
+    family = next(f for f in families if f["family"] == "bgp-flap-after-cpu-spike")
     cell = copy.deepcopy(next(c for c in family["cells"] if c["stage"] == "act" and c["outcome"] == "ACT"))
     gen.build_tape(family, cell, policy)  # the committed cell builds
     cell["outcome"] = "REVIEW"
     with pytest.raises(gen.GenerationError, match="decide"):
         gen.build_tape(family, cell, policy)
+
+
+def test_refuses_a_cell_whose_class_differs_from_the_register():
+    """An interface restart is write_high in the register; a write_low cell would be STOP before the skip table."""
+    gen = _module()
+    families = gen.load_families(TAPES_DIR / "families")
+    policy = gen.load_policy()
+    family = copy.deepcopy(next(f for f in families if f["family"] == "crc-bfd-flap"))
+    family["requests"]["write_low"] = family["requests"]["write_high"]
+    cell = copy.deepcopy(next(c for c in family["cells"] if c["stage"] == "recommend"))
+    cell["class"] = "write_low"
+    cell["label"] = "review"
+    with pytest.raises(gen.GenerationError, match="before the skip table"):
+        gen.build_tape(family, cell, policy)
+
+
+def test_every_request_records_its_own_trigger_alarm():
+    """The two-alarm tapes record each request's own trigger; every other request records the tape trigger."""
+    gen = _module()
+    for path in sorted((TAPES_DIR / "generated").glob("*.yaml")) + sorted((TAPES_DIR / "seeds").glob("*.yaml")):
+        tape = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for step in tape["steps"]:
+            if "action_request" in step:
+                ar = step["action_request"]
+                assert ar["trigger_alarm_id"] == ar["request"]["correlation_id"], path.name
+    multi = {}
+    for name in ("tape-crc-0010", "tape-repeat-0008", "tape-bgp-0014"):
+        tape = yaml.safe_load((TAPES_DIR / "generated" / f"{name}.yaml").read_text(encoding="utf-8"))
+        triggers = [s["action_request"]["trigger_alarm_id"] for s in tape["steps"] if "action_request" in s]
+        assert triggers[0] == tape["trigger"]["alarm_id"] and len(set(triggers)) == 2, name
+        multi[name] = triggers
+    assert gen is not None and len(multi) == 3
 
 
 def test_refuses_a_schema_invalid_tape():

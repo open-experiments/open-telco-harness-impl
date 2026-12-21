@@ -31,20 +31,20 @@ REQUEST = {
     "correlation_id": "inc-3107",
     "submitted_at": "2026-11-09T10:15:00Z",
     "agent_identity": "noc-triage-agent",
-    "capability": "router.restart_interface",
+    "capability": "router.bgp_soft_reset",
     "risk_class": "write_low",
     "proposed_step": {
-        "summary": "Restart interface eth1 on router pe7",
-        "parameters": {"device": "pe7", "interface": "eth1"},
+        "summary": "Soft reset inbound BGP to 192.0.2.2 on router pe7",
+        "parameters": {"device": "pe7", "neighbor": "192.0.2.2", "direction": "inbound"},
     },
     "evidence_bundle": {
-        "observed": ["eth1 on pe7 shows rising CRC errors since 09:58"],
+        "observed": ["BGP neighbor 192.0.2.2 on pe7 went Idle at 09:58"],
         "conclusion_strength": "correlated",
         "existing_ticket": None,
         "recent_change": None,
     },
     "state_changing": True,
-    "playbook_id": "pb-interface-restart",
+    "playbook_id": "pb-bgp-soft-reset",
 }
 
 # A recorded label whose first token puts 0.95 on D (ACT).
@@ -71,15 +71,19 @@ ALARM = {
     "alarmedObject": {"id": "pe7", "@referredType": "Resource"},
 }
 
-# A stand-in for the inbox, TMF642 and TMF621 on one port: it serves the
-# recorded label, the trigger alarm, and an empty ticket list (with
-# X-Total-Count) to the read token only.
+# The gate's device read before the skip table: interface names and BGP peers.
+DEVICE = {"device": "pe7", "interfaces": ["eth1"], "bgp_peers": ["192.0.2.2"]}
+
+# A stand-in for the inbox, TMF642, TMF621 and the device API on one port: it
+# serves the recorded label, the trigger alarm, the device inventory, and an
+# empty ticket list (with X-Total-Count) to the read token only.
 INBOX = r"""
 import http.server, json, os
 LABEL = os.environ["CLOSED_LOOP_TEST_LABEL"].encode()
 ALARM = os.environ["CLOSED_LOOP_TEST_ALARM"].encode()
+DEVICE = os.environ["CLOSED_LOOP_TEST_DEVICE"].encode()
 TOKEN = os.environ["CLOSED_LOOP_READ_TOKEN"]
-ROUTES = {"/labels/req-3107-0001": LABEL, "/alarm/inc-3107": ALARM}
+ROUTES = {"/labels/req-3107-0001": LABEL, "/alarm/inc-3107": ALARM, "/device/pe7/inventory": DEVICE}
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         authed = self.headers.get("Authorization") == "Bearer " + TOKEN
@@ -145,6 +149,9 @@ def _vars() -> dict:
         "inbox_url": "http://127.0.0.1:8720",
         "tmf642_url": "http://127.0.0.1:8720",
         "tmf621_url": "http://127.0.0.1:8720",
+        "device_url": "http://127.0.0.1:8720",
+        # The trigger the runner recorded for this request.
+        "gate_trigger_alarm_id": "inc-3107",
         "decision_endpoint": "",
         "decision_model": "",
         "decision_timeout_s": 5,
@@ -162,6 +169,7 @@ def test_gate_runs_from_the_project_root_without_ansible_variables(ee_image):
         "-e", f"CLOSED_LOOP_TEST_VARS={json.dumps(_vars())}",
         "-e", f"CLOSED_LOOP_TEST_INBOX={INBOX}",
         "-e", f"CLOSED_LOOP_TEST_ALARM={json.dumps(ALARM)}",
+        "-e", f"CLOSED_LOOP_TEST_DEVICE={json.dumps(DEVICE)}",
         ee_image, "sh", "-c", SCRIPT,
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)

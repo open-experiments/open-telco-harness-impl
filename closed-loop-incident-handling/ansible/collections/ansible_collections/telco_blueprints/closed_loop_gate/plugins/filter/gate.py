@@ -29,9 +29,13 @@ Decision 2.5 answers on ``/v1/systemone``:
    decision-state.schema.json) from the gate role's own reads: the trigger
    alarm and the change and ticket records looked up by the alarm's
    ``alarmedObject.id``. The trigger alarm is the one the runner recorded
-   when it has a record, else the request's ``correlation_id``
-   (``gate_alarm_id``); either way its alarmed resource must be the device
-   the step writes, or the State is refused. ``capability`` and
+   for the request (``gate_alarm_id``); the request's ``correlation_id`` is
+   only a cross-check, and an empty recorded trigger is refused in every
+   mode. Its alarmed resource must be the device the step writes, or the
+   State is refused. ``register_class`` and ``checked_parameters`` run the
+   register lookup, device binding and parameter typing before the skip
+   table, on every path; interface and neighbor are checked against the
+   gate's own device read (``device_facts``). ``capability`` and
    ``risk_class`` come from the policy register entry for the request's
    playbook, and the request's ``parameters`` must have exactly that entry's
    keys, each value typed. The agent's prose, its advisory label, and its
@@ -678,17 +682,16 @@ def alarmed_resource(alarm, alarm_id=None):
 
 
 def gate_alarm_id(correlation_id, recorded=None):
-    """The trigger alarm id the gate reads.
+    """The trigger alarm id the gate reads: the one the runner recorded for this request.
 
-    When the runner recorded the trigger alarm for this request
-    (``recorded``, an id the agent cannot write), that id is read and the
-    request's ``correlation_id`` is only a cross-check: a different value is
-    refused. With no record, the ``correlation_id`` is the lookup key, and
-    ``typed_state`` still requires the alarm's resource to be the device the
-    step writes.
+    ``recorded`` comes from the runner's intake or tape trigger, never from
+    the agent. The request's ``correlation_id`` is only a cross-check: a
+    different value is refused. An empty or missing recorded trigger is
+    refused in every mode, offline replay included; ``correlation_id`` is
+    never the lookup key.
     """
-    if recorded is None or recorded == "":
-        return _record_id(correlation_id, "correlation")
+    if recorded is None or (isinstance(recorded, str) and not recorded.strip()):
+        _fail("no recorded trigger alarm for this request")
     trigger = _record_id(recorded, "recorded trigger alarm")
     if correlation_id != trigger:
         _fail("request correlation_id is not the trigger alarm the runner recorded")
@@ -741,7 +744,93 @@ def _register_entry(request, policy):
     return playbook, entry
 
 
-def _typed_value(key, value, kind, resource, alarm_interfaces):
+NON_WRITE_CLASSES = ("read", "notify")
+
+
+def register_class(request, policy):
+    """The risk class the skip table and the ceiling use, taken from the policy register.
+
+    A request that names a playbook must match its register entry
+    (``_register_entry``: capability and risk_class), and the entry's class
+    is returned. A request that names no playbook may only be a read or
+    notify request that changes no state; anything else is refused. Runs
+    before the skip table, so a declared class never picks the rule.
+    """
+    if not isinstance(request, dict):
+        _fail("request is not an object")
+    if request.get("playbook_id") is not None:
+        _, entry = _register_entry(request, policy)
+        return entry["risk_class"]
+    if request.get("risk_class") not in NON_WRITE_CLASSES or request.get("state_changing") is not False:
+        _fail("a request that names no approved playbook may only be a read or notify that changes nothing")
+    return request["risk_class"]
+
+
+def needs_device_read(request, policy):
+    """True when the register entry types a parameter against the device (interface or neighbor)."""
+    if not isinstance(request, dict) or request.get("playbook_id") is None:
+        return False
+    _, entry = _register_entry(request, policy)
+    types = entry.get("param_types") if isinstance(entry.get("param_types"), dict) else {}
+    return any(kind == "ip_address" or (isinstance(kind, dict) and "pattern" in kind) for kind in types.values())
+
+
+def device_facts(body, device):
+    """The device's interface names and BGP session peers from the gate's own device read.
+
+    ``body`` is the device inventory read ({device, interfaces, bgp_peers}).
+    Anything malformed is refused, so a bad read never widens what a
+    parameter may name.
+    """
+    if not isinstance(body, dict) or body.get("device") != device:
+        _fail("device read returned another device or no object")
+    interfaces, peers = body.get("interfaces"), body.get("bgp_peers")
+    if not isinstance(interfaces, list) or not isinstance(peers, list):
+        _fail("device read has no interface list or BGP peer list")
+    if len(interfaces) > 256 or len(peers) > 256:
+        _fail("device read lists too many interfaces or peers")
+    for name in interfaces:
+        if not isinstance(name, str) or not ID_RE.fullmatch(name):
+            _fail("device read lists a malformed interface name")
+    for peer in peers:
+        try:
+            canonical = str(ipaddress.ip_address(peer)) == peer
+        except (TypeError, ValueError):
+            canonical = False
+        if not canonical:
+            _fail("device read lists a BGP peer that is not a canonical IP address")
+    return {"device": device, "interfaces": sorted(interfaces), "bgp_peers": sorted(peers)}
+
+
+def checked_parameters(request, policy, alarm, device=None):
+    """The request's parameters, checked before the skip table.
+
+    For a request that names a playbook: the register entry (capability and
+    risk_class), device bound to the trigger alarm's alarmed resource, and
+    every value typed (interface and neighbor against ``device``, the gate's
+    own device read). For a read or notify request with no playbook: the
+    only parameter allowed is device, equal to the alarmed resource.
+    """
+    if not isinstance(request, dict):
+        _fail("request is not an object")
+    resource = alarmed_resource(alarm)
+    if request.get("playbook_id") is None:
+        register_class(request, policy)
+        params = (request.get("proposed_step") or {}).get("parameters") or {}
+        if not isinstance(params, dict) or set(params) - {"device"}:
+            _fail("a read or notify request may carry only the device parameter")
+        if "device" in params and params["device"] != resource:
+            _fail("proposed_step.parameters.device is not the alarmed resource of the trigger alarm")
+        return dict(params)
+    _, entry = _register_entry(request, policy)
+    return _parameters(request, entry, resource, _alarm_interfaces(_counter_items(alarm)), device)
+
+
+# Address classes a neighbor may never be (ipaddress properties).
+BAD_ADDRESS_CLASSES = ("is_unspecified", "is_multicast", "is_loopback", "is_link_local", "is_reserved")
+
+
+def _typed_value(key, value, kind, resource, alarm_interfaces, device=None):
     if not isinstance(value, str) or not PARAM_VALUE_RE.fullmatch(value):
         _fail(f"request parameter {key} is not a short id, address or enum value")
     if kind == "alarmed_resource":
@@ -759,6 +848,12 @@ def _typed_value(key, value, kind, resource, alarm_interfaces):
             _fail(f"request parameter {key} is not an IP address")
         if str(address) != value:
             _fail(f"request parameter {key} is not a canonical IP address")
+        if any(getattr(address, prop) for prop in BAD_ADDRESS_CLASSES):
+            _fail(f"request parameter {key} is an unspecified, multicast, loopback, link-local or reserved address")
+        if not isinstance(device, dict) or device.get("device") != resource:
+            _fail(f"no device read to check parameter {key} against")
+        if value not in device.get("bgp_peers", []):
+            _fail(f"request parameter {key} is not a BGP session peer of the device")
         return value
     if isinstance(kind, dict) and set(kind) == {"enum"}:
         allowed = kind["enum"]
@@ -777,13 +872,20 @@ def _typed_value(key, value, kind, resource, alarm_interfaces):
             _fail(f"policy pattern for parameter {key} does not compile")
         if not matched:
             _fail(f"request parameter {key} does not match its pattern")
-        if key == "interface" and alarm_interfaces and value not in alarm_interfaces:
-            _fail("proposed_step.parameters.interface is not the alarmed interface")
+        if key == "interface":
+            if alarm_interfaces:
+                if value not in alarm_interfaces:
+                    _fail("proposed_step.parameters.interface is not the alarmed interface")
+            else:
+                if not isinstance(device, dict) or device.get("device") != resource:
+                    _fail("no device read to check the interface against")
+                if value not in device.get("interfaces", []):
+                    _fail("proposed_step.parameters.interface is not in the interface list of the device")
         return value
     _fail(f"policy register has no usable type for parameter {key}")
 
 
-def _parameters(request, entry, resource, alarm_interfaces):
+def _parameters(request, entry, resource, alarm_interfaces, device=None):
     """The request parameters, checked against the register entry.
 
     The keys must equal the entry's ``params``; each value must pass its
@@ -805,7 +907,7 @@ def _parameters(request, entry, resource, alarm_interfaces):
         _fail("policy register entry has no device parameter")
     if set(params) != set(allowed):
         _fail("request parameter keys differ from the params of the approved playbook")
-    return {key: _typed_value(key, params[key], types[key], resource, alarm_interfaces) for key in params}
+    return {key: _typed_value(key, params[key], types[key], resource, alarm_interfaces, device) for key in params}
 
 
 def _seconds(window):
@@ -991,14 +1093,17 @@ def _finite(node):
     return True
 
 
-def typed_state(request, alarm, changes, tickets, now=None, lookback_s=DEFAULT_CHANGE_LOOKBACK_S, policy=None):
+def typed_state(request, alarm, changes, tickets, now=None, lookback_s=DEFAULT_CHANGE_LOOKBACK_S, policy=None,
+                device=None):
     """The typed Decision State, from the gate's own reads and the policy register.
 
     ``alarm`` is the trigger alarm the gate read from TMF642; ``changes`` and
     ``tickets`` are the records it read by that alarm's ``alarmedObject.id``
     (offline both are TMF621 reads; change records have ticketType
     "change"). ``policy`` is the gate policy; its ``approved_playbooks``
-    entry for the request's playbook is the register.
+    entry for the request's playbook is the register. ``device`` is the
+    gate's own device read (``device_facts``): the interface list and BGP
+    session peers that interface and neighbor are checked against.
 
     - The alarm's resource must be the device the step writes.
     - ``capability`` and ``risk_class`` are the register entry's; a request
@@ -1018,7 +1123,7 @@ def typed_state(request, alarm, changes, tickets, now=None, lookback_s=DEFAULT_C
     _, entry = _register_entry(request, policy)
     resource = alarmed_resource(alarm)
     counters = _counter_items(alarm)
-    params = _parameters(request, entry, resource, _alarm_interfaces(counters))
+    params = _parameters(request, entry, resource, _alarm_interfaces(counters), device)
     if isinstance(lookback_s, bool) or not isinstance(lookback_s, (int, float)) or not lookback_s > 0:
         _fail("change lookback window must be a positive number of seconds")
 
@@ -1179,6 +1284,10 @@ class FilterModule:
             "typed_state": typed_state,
             "alarmed_resource": alarmed_resource,
             "gate_alarm_id": gate_alarm_id,
+            "register_class": register_class,
+            "needs_device_read": needs_device_read,
+            "device_facts": device_facts,
+            "checked_parameters": checked_parameters,
             "complete_list": complete_list,
             "state_mismatches": state_mismatches,
             "systemone_readout": systemone_readout,

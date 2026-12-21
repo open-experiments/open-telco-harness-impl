@@ -89,6 +89,7 @@ steps:
     arguments: {id: alm-4404}
   expect: {status: denied}
 - action_request:
+    trigger_alarm_id: alm-4404
     request:
       kind: action_request
       schema_version: '1'

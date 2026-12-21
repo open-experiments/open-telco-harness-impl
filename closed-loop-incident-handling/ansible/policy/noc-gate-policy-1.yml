@@ -28,15 +28,20 @@ approvers:
   write_low: approver
   write_high: approver
 
-# The only playbooks the dispatcher runs: the register. The gate takes
-# capability and risk_class from the entry for the request's playbook_id (a
-# request that differs is STOP), requires the request's parameter keys to equal
-# params, and types each value with param_types:
+# The only playbooks the dispatcher runs: the register. Before the skip
+# table, on every path, the gate takes capability and risk_class from the
+# entry for the request's playbook_id (a request that differs is STOP; the
+# skip table and the ceiling use the entry's class), requires the request's
+# parameter keys to equal params, and types each value with param_types:
 #   alarmed_resource  equals the trigger alarm's alarmedObject.id (device only)
-#   ip_address        a canonical IPv4 or IPv6 address
+#   ip_address        a canonical IPv4 or IPv6 address that is one of the
+#                     device's BGP session peers, and not unspecified,
+#                     multicast, loopback, link-local or reserved
 #   enum              one of the listed values
 #   pattern           an anchored pattern (^...$); an interface must also be
-#                     the alarmed interface when the alarm's counters name one
+#                     the alarmed interface when the alarm's counters name
+#                     one, else in the device's interface list
+# The peers and the interface list come from the gate's own device read.
 approved_playbooks:
   pb-bgp-soft-reset:
     capability: router.bgp_soft_reset
@@ -48,7 +53,9 @@ approved_playbooks:
       direction: {enum: [inbound]}
   pb-interface-restart:
     capability: router.restart_interface
-    risk_class: write_low
+    # An interface restart cuts every session on the port: write_high, so
+    # REVIEW by rule with no Decision call.
+    risk_class: write_high
     params: [device, interface]
     param_types:
       device: alarmed_resource

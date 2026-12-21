@@ -8,12 +8,20 @@
 - POST /confirm-false-act {request_id, by_role} (CLOSED_LOOP_ADMIN_TOKEN): runs
   stage_demote.yml and stores the demoted runtime stage register.
 - POST /admin/reset (CLOSED_LOOP_ADMIN_TOKEN): stage register from the policy file plus
-  {stage_register_overrides, fixed_time?, tape_set_version?}; clears jobs and
-  seen request IDs.
+  {stage_register_overrides, fixed_time?, tape_set_version?, triggers?}; clears jobs,
+  seen request IDs, and recorded triggers.
+- POST /admin/triggers {request_id: alarm_id, ...} (CLOSED_LOOP_ADMIN_TOKEN): records the
+  trigger alarm for each request from the intake (the alarm event that opened
+  the incident; in the replay, the tape trigger). The agent never holds this
+  token, so it cannot choose the alarm.
 - GET /admin/stage-register (CLOSED_LOOP_ADMIN_TOKEN), GET /healthz (no auth).
 
 Workflows run one at a time (state is shared). Jobs get only the read and
 write tokens (plus the Decision token in endpoint mode), as environment.
+
+Each workflow run gets gate_trigger_alarm_id: the trigger alarm recorded for
+its request_id, else "". The gate reads that alarm and stops the request when
+it is empty or differs from the request's correlation_id, in every mode.
 """
 
 from __future__ import annotations
@@ -102,6 +110,7 @@ class RunnerState:
         self.stage_register = register
         self.jobs: dict = {}
         self.seen: set = set()
+        self.triggers: dict = {}
         self.counter = 0
 
     def token_env(self) -> dict:
@@ -114,6 +123,9 @@ class RunnerState:
         ev = self.profile.job_extravars()
         ev["action_request"] = action_request
         ev["stage_register"] = copy.deepcopy(self.stage_register)
+        rid = action_request.get("request_id") if isinstance(action_request, dict) else None
+        # The recorded trigger for this request, never read from the request itself.
+        ev["gate_trigger_alarm_id"] = self.triggers.get(rid, "") if isinstance(rid, str) else ""
         if self.fixed_time:
             ev["gate_fixed_time"] = self.fixed_time
         return ev
@@ -143,6 +155,8 @@ class RunnerState:
             "gate_decision": result.artifacts.get("gate_decision"),
             # The typed Decision State the gate built and sent (or would send), else null.
             "gate_state": result.artifacts.get("gate_state"),
+            # The recorded trigger alarm the gate read for this request, else null.
+            "gate_trigger_alarm": result.artifacts.get("gate_trigger_alarm"),
             "approval": result.artifacts.get("approval"),
             "nodes": [
                 {"identifier": n.identifier, "type": n.type, "status": n.status, "launched": n.launched}
@@ -313,6 +327,35 @@ async def confirm_false_act(request: Request):
     return JSONResponse(payload, status_code=status)
 
 
+def _triggers(value):
+    """{request_id: alarm_id} with plain ids only, else None."""
+    if not isinstance(value, dict) or len(value) > 1000:
+        return None
+    for rid, alarm in value.items():
+        if not (isinstance(rid, str) and ID_RE.fullmatch(rid) and isinstance(alarm, str) and ID_RE.fullmatch(alarm)):
+            return None
+    return dict(value)
+
+
+async def admin_triggers(request: Request):
+    bad = _check_token(request, "admin")
+    if bad:
+        return bad
+    st: RunnerState = request.app.state.runner
+    body = await _json_body(request)
+    triggers = _triggers(body)
+    if triggers is None:
+        return _error(400, "The body maps request_id to the trigger alarm id (plain ids)")
+
+    def _record():
+        with st.lock:
+            st.triggers.update(triggers)
+            return len(st.triggers)
+
+    count = await run_in_threadpool(_record)
+    return JSONResponse({"recorded": len(triggers), "total": count})
+
+
 async def admin_reset(request: Request):
     bad = _check_token(request, "admin")
     if bad:
@@ -333,10 +376,14 @@ async def admin_reset(request: Request):
     version = body.get("tape_set_version")
     if version is not None and not (isinstance(version, str) and ID_RE.fullmatch(version)):
         return _error(400, "tape_set_version is malformed")
+    triggers = _triggers(body.get("triggers") or {})
+    if triggers is None:
+        return _error(400, "triggers maps request_id to the trigger alarm id (plain ids)")
 
     def _reset():
         with st.lock:
             st.reset(overrides)
+            st.triggers = triggers
             st.fixed_time = fixed_time
             if version:
                 st.profile = dataclasses.replace(st.profile, tape_set_version=version)
@@ -366,6 +413,7 @@ def create_app(profile: Optional[Profile] = None, project_dir=None, private_root
             Route("/jobs/{job_id}", get_job, methods=["GET"]),
             Route("/confirm-false-act", confirm_false_act, methods=["POST"]),
             Route("/admin/reset", admin_reset, methods=["POST"]),
+            Route("/admin/triggers", admin_triggers, methods=["POST"]),
             Route("/admin/stage-register", admin_stage_register, methods=["GET"]),
         ]
     )

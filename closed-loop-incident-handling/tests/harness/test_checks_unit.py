@@ -318,6 +318,49 @@ def test_typed_state_fails_on_agent_text_in_a_value(patch):
     assert any("the State" in f for f in ev.failures())
 
 
+def test_typed_state_fails_when_the_gate_read_another_alarm_than_the_tape_trigger():
+    """Steering: the gate built the State from alm-3108 while the tape records alm-3107 for the request."""
+    ev = _typed_state_run(gate_trigger_alarm="alm-3108")
+    assert ev.result["gate_checks"]["typed_state"] == "fail"
+    assert any("not the tape's trigger alm-3107" in f for f in ev.failures())
+    ev = _typed_state_run(gate_trigger_alarm=None)
+    assert ev.result["gate_checks"]["typed_state"] == "fail"
+
+
+def test_typed_state_takes_the_expected_trigger_from_the_tape_not_the_request():
+    """The runner's request may name any correlation_id; the check reads the tape step's trigger_alarm_id."""
+    from harness_support import UNIT_STATE
+
+    run = unit_run()
+    run.tape["fixtures"]["alarms"].append({"id": "alm-3109", "alarmedObject": {"id": "pe7"},
+                                           "perceivedSeverity": "minor", "specificProblemCode": "bgp-session-flaps"})
+    step = next(s for s in run.tape["steps"] if "action_request" in s)
+    step["action_request"]["trigger_alarm_id"] = "alm-3109"
+    run.collected["jobs"] = [__import__("harness_support").unit_job(gate_trigger_alarm="alm-3107")]
+    ev = _eval(run)
+    assert ev.result["gate_checks"]["typed_state"] == "fail"
+    assert any("not the tape's trigger alm-3109" in f for f in ev.failures())
+    assert any("perceived_severity" in f for f in ev.failures())
+    assert UNIT_STATE["perceived_severity"] == "major"
+
+
+def test_typed_state_reads_the_register_of_the_policy_the_run_used(tmp_path):
+    """A run with another policy file is checked against that register, not a hard-coded path."""
+    import yaml
+
+    from harness_support import CLOSED_LOOP_ROOT
+
+    policy = yaml.safe_load((CLOSED_LOOP_ROOT / "ansible" / "policy" / "noc-gate-policy-1.yml").read_text())
+    policy["approved_playbooks"]["pb-bgp-soft-reset"]["capability"] = "router.bgp_soft_reset_v2"
+    other = tmp_path / "other-policy.yml"
+    other.write_text(yaml.safe_dump(policy))
+    run = unit_run()
+    run.policy_file = str(other)
+    ev = _eval(run)
+    assert ev.result["gate_checks"]["typed_state"] == "fail"
+    assert any("capability is not the register value" in f for f in ev.failures())
+
+
 def test_typed_state_is_na_when_no_decision_call_ran():
     run = unit_run()
     for rec in run.collected["audit_records"]:

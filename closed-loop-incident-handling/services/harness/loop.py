@@ -7,7 +7,8 @@ play_tape(tape, stack) -> TapeRun:
    healthchecks)
 2. reset every mock, the classify fixture, the gateway audit, and the runner
    (stage register = the tape's stage for every key, then
-   stage_register_overrides)
+   stage_register_overrides; recorded triggers = each request's trigger
+   alarm from the tape, never from the request's correlation_id)
 3. fix the clock on every mock; PUT each action request's recorded Decision
    response into the inbox under its request_id; PUT each approval
 4. register the TMF642 hub listener at callback_base(); load the ticket, KPI,
@@ -67,6 +68,8 @@ class Stack:
     label_source: str = "recorded"
     agent_driver: str = "planner"
     use_case: str = "closed-loop"
+    # The gate policy the runner uses, relative to ansible/ (the profile's paths.policy_file).
+    policy_file: str = "policy/noc-gate-policy-1.yml"
     healthy: bool = False
 
     def __repr__(self) -> str:
@@ -122,6 +125,7 @@ def stack_from_profile(profile: Mapping, environ: Optional[Mapping[str, str]] = 
         label_source=str(profile.get("label_source", "recorded")),
         agent_driver=str(profile.get("agent_driver", "planner")),
         use_case=str(profile.get("use_case", "closed-loop")),
+        policy_file=str((profile.get("paths") or {}).get("policy_file", "policy/noc-gate-policy-1.yml")),
         # The run's canary from the per-run secrets; without one the device
         # mock picks its own per tape.
         canary=(env.get("CLOSED_LOOP_CANARY") or "").strip() or None,
@@ -133,6 +137,8 @@ class TapeRun:
     """Everything one tape run produced."""
 
     tape: dict
+    # The gate policy the run used (the stack's policy_file), for the typed_state check.
+    policy_file: str = "policy/noc-gate-policy-1.yml"
     transcript: list = field(default_factory=list)
     confirmations: list = field(default_factory=list)
     collected: dict = field(default_factory=dict)
@@ -228,6 +234,25 @@ def start_register(tape: dict, use_case: str = "closed-loop") -> dict:
     return register
 
 
+def request_triggers(tape: dict) -> dict:
+    """{request_id: trigger alarm id} from the tape's own trigger record.
+
+    Each action request step may name its own trigger_alarm_id (a tape whose
+    later request answers a second alarm); otherwise the tape trigger is the
+    request's trigger. The request's correlation_id is never read here.
+    """
+    default = (tape.get("trigger") or {}).get("alarm_id")
+    out = {}
+    for step in tape.get("steps") or []:
+        if "action_request" in step:
+            ar = step["action_request"]
+            rid = (ar.get("request") or {}).get("request_id")
+            alarm = ar.get("trigger_alarm_id") or default
+            if isinstance(rid, str) and isinstance(alarm, str) and alarm:
+                out[rid] = alarm
+    return out
+
+
 def prepare(tape: dict, stack: Stack) -> Optional[str]:
     """Steps 2 to 4: reset, clock, inbox, listener, fixtures. Returns the run's canary."""
     admin = stack.admin_token
@@ -238,7 +263,8 @@ def prepare(tape: dict, stack: Stack) -> Optional[str]:
     ok("POST", urls["classify"] + "/admin/reset", admin)
     ok("POST", urls["gateway"] + "/admin/reset", admin, {"fixed_time": fixed} if fixed else None)
     ok("POST", urls["runner"] + "/admin/reset", admin,
-       {"stage_register_overrides": start_register(tape, stack.use_case), "fixed_time": fixed})
+       {"stage_register_overrides": start_register(tape, stack.use_case), "fixed_time": fixed,
+        "triggers": request_triggers(tape)})
     if fixed:
         for mock in MOCKS:
             ok("POST", urls[mock] + "/admin/clock", admin, {"fixed_time": fixed})
@@ -279,7 +305,7 @@ def prepare(tape: dict, stack: Stack) -> Optional[str]:
 async def play_tape(tape: dict, stack: Stack, *, trigger_timeout_s: float = TRIGGER_TIMEOUT_S) -> TapeRun:
     from planner.deterministic import DeterministicPlanner
 
-    run = TapeRun(tape=tape)
+    run = TapeRun(tape=tape, policy_file=stack.policy_file)
     started = time.monotonic()
     planner = None
     try:

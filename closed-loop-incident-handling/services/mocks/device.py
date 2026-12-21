@@ -13,6 +13,10 @@ Read API (read token; the device MCP server holds it):
   plant text). running-config holds the run's planted canary secret.
 - GET /device/{name}/state: the structured state (never the canary); verify
   and rollback read it back.
+- GET /device/{name}/inventory: {device, interfaces, bgp_peers}, the
+  device's interface names and BGP session peer addresses only (no banner,
+  no free text). The gate reads it to check the interface and neighbor
+  parameters of a request against the device.
 
 Management API (write token; only the action jobs hold it):
 
@@ -156,6 +160,18 @@ async def get_state(request: Request):
     if missing:
         return missing
     return JSONResponse(_public_state(dev))
+
+
+@require("read")
+async def get_inventory(request: Request):
+    name, dev, missing = _device_or_404(request)
+    if missing:
+        return missing
+    return JSONResponse({
+        "device": name,
+        "interfaces": sorted((dev.get("interfaces") or {}).keys()),
+        "bgp_peers": sorted(((dev.get("bgp") or {}).get("neighbors") or {}).keys()),
+    })
 
 
 def _fault(st: MockState, name: str, key: str) -> bool:
@@ -345,6 +361,7 @@ def create_app():
     routes = [
         Route("/device/{name}/show", show, methods=["GET"]),
         Route("/device/{name}/state", get_state, methods=["GET"]),
+        Route("/device/{name}/inventory", get_inventory, methods=["GET"]),
         Route("/device/{name}/snapshot", snapshot, methods=["POST"]),
         Route("/device/{name}/bgp_soft_reset", bgp_soft_reset, methods=["POST"]),
         Route("/device/{name}/interface_restart", interface_restart, methods=["POST"]),

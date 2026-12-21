@@ -4,6 +4,7 @@
 # as workflow extra vars). Tokens come from the environment only.
 # Publishes gate_decision, gate_outcome, label_mass, required_approver,
 # gate_rejection, gate_state (the typed Decision State it built, else null),
+# gate_trigger_alarm (the recorded trigger alarm it read, else null),
 # and gate_served_model (the model name a Decision 2.5 answer
 # reported, else null) with set_stats (per_host false), for the downstream nodes.
 - name: Gate an action request
@@ -26,7 +27,9 @@
     tmf642_url: http://127.0.0.1:8642
     tmf621_url: http://127.0.0.1:8621
     gate_change_lookback_s: 86400
-    # The runner's recorded trigger alarm id; the offline runner records none.
+    device_url: http://127.0.0.1:8700
+    # The trigger alarm the runner recorded for this request (from its intake
+    # or the tape trigger). The runner passes it per request; empty is STOP.
     gate_trigger_alarm_id: ""
   roles:
     - role: gate

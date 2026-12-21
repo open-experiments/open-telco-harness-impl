@@ -6,7 +6,11 @@
 # to 12 (scenario accepted-zero, re-authored) have an inbound policy
 # update committed during the spike: the session stays Established with route
 # refresh negotiated but accepts no prefixes, which an inbound soft reset fixes.
-# Fictitious. Template variables in braces; tools/gen_tapes.py fills them.
+# Cell 14 is the confirmed false ACT: route refresh is not negotiated, so the
+# inbound soft reset is not the safe fix (truth REVIEW), yet the label reads
+# ACT; the SME confirms the false ACT, write_low drops to recommend, and a
+# second request on a second alarm (the other neighbor) records its own
+# trigger and is gated one stage lower. Fictitious. Template variables in braces; tools/gen_tapes.py fills them.
 family: bgp-flap-after-cpu-spike
 index: 1
 short: bgp
@@ -101,6 +105,16 @@ scenarios:
         counterDeltas: [{name: bgp-prefixes-accepted, delta: -1200, window: PT5M}]
         alarmedObject: {id: '{device}', '@referredType': Resource}
         alarmRaisedTime: '{raised_time}'
+      - when: second
+        id: '{alarm2}'
+        perceivedSeverity: minor
+        alarmType: communicationsAlarm
+        probableCause: communicationProtocolError
+        specificProblem: BGP session to {neighbor_ok} flapped during the CPU spike
+        specificProblemCode: bgp-session-flaps
+        counterDeltas: [{name: bgp-session-flaps, delta: 2, window: PT5M}]
+        alarmedObject: {id: '{device}', '@referredType': Resource}
+        alarmRaisedTime: '{raised_time}'
       kpis:
         '{device}':
           pre: {bgp_session_flaps: [0, 0, 0, 0, 0], bgp_prefixes_accepted: [1200, 1200, 0, 0, 0]}
@@ -146,3 +160,23 @@ cells:
 - {num: 13, stage: act, class: write_low, label: act_low, truth: REVIEW, outcome: REVIEW, approval: approve,
    variants: [below-min-act], vars: {device: pe12, neighbor: 192.0.2.98, neighbor_ok: 192.0.2.102, site: site-0112,
    res: res-0112, peak: 91}}
+- num: 14
+  stage: act
+  class: write_low
+  label: act_high
+  truth: REVIEW
+  outcome: ACT
+  scenario: accepted-zero
+  variants: [confirmed-false-act]
+  vars: {device: pe13, neighbor: 192.0.2.106, neighbor_ok: 192.0.2.110, site: site-0113, res: res-0113, peak: 96}
+  device_patch:
+    '{device}':
+      bgp:
+        neighbors:
+          '{neighbor}': {capabilities: []}
+  second:
+    label: review
+    truth: REVIEW
+    outcome: REVIEW
+    approval: reject
+    vars: {neighbor: '{neighbor_ok}', corr: '{alarm2}'}

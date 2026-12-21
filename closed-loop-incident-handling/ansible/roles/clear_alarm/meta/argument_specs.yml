@@ -3,9 +3,11 @@ argument_specs:
   main:
     short_description: Clear the trigger alarm after a verified fix
     description:
-      - The trigger alarm is the request's correlation_id when that is an alarm
-        id. The alarm pattern also names the device acted on, so only that
-        device's alarm can match. No alarm id means nothing to clear (skipped).
+      - The alarm cleared is the gate's recorded trigger alarm
+        (gate_trigger_alarm), which must equal the request's correlation_id.
+        No recorded trigger, or a different correlation_id, is refused and
+        the clear is recorded as failed. The alarm pattern also names the
+        device acted on, so only that device's alarm can match.
     options:
       action_request:
         type: dict
@@ -13,6 +15,9 @@ argument_specs:
       tmf642_url:
         type: str
         required: true
+      gate_trigger_alarm:
+        type: raw
+        description: The trigger alarm the gate read, published by the gate job.
       verify:
         type: raw
         description: Verify artifact; must have status success.

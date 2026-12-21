@@ -148,14 +148,37 @@ def test_clear_alarm_write_fault_is_recorded(stack, run_playbook):
     assert [w["effect"] for w in _writes(stack, "tmf642")] == ["failed"]
 
 
-def test_clear_alarm_without_trigger_alarm_is_skipped(stack, run_playbook):
-    """No alarm id in correlation_id: nothing to clear, recorded as skipped, never as cleared."""
+@pytest.mark.parametrize("trigger", [None, "", "alm-3108", "alm 3107; drop"])
+def test_clear_alarm_on_an_id_other_than_the_recorded_trigger_is_refused(trigger, stack, run_playbook):
+    """The clear acts only on the gate's recorded trigger alarm, never the request's correlation_id alone.
+
+    correlation_id names alm-3107; a missing, empty, different or malformed
+    recorded trigger is refused, recorded as a failed clear, and no alarm
+    (not even alm-3108 on another device) is cleared.
+    """
     stack.load_scenario()
-    req = make_request("req-3107-0204", "pb-bgp-soft-reset", correlation_id="inc-3107")
-    ev = job_vars(stack, req, stage_register_at("act"), **gate_artifacts(req, "ACT"), **_verified(req))
+    req = make_request("req-3107-0204", "pb-bgp-soft-reset")
+    ev = job_vars(stack, req, stage_register_at("act"), **gate_artifacts(req, "ACT", trigger=trigger),
+                  **_verified(req))
+    if trigger is None:
+        ev.pop("gate_trigger_alarm")
     res = run_playbook("clear_alarm.yml", ev)
-    assert res.rc == 0, res.stdout[-3000:]
-    assert res.artifacts["alarm_clear"] == {"status": "skipped"}
+    assert res.rc != 0
+    assert res.artifacts["alarm_clear"] == {"status": "failed"}
+    assert _writes(stack, "tmf642") == []
+    assert stack.alarm("alm-3107")["state"] == "raised"
+    assert stack.alarm("alm-3108")["state"] == "raised"
+
+
+def test_clear_alarm_when_correlation_id_differs_from_the_recorded_trigger_is_refused(stack, run_playbook):
+    """The request names alm-3108 (another device) while the gate read alm-3107: refused, nothing cleared."""
+    stack.load_scenario()
+    req = make_request("req-3107-0205", "pb-bgp-soft-reset", correlation_id="alm-3108")
+    ev = job_vars(stack, req, stage_register_at("act"), **gate_artifacts(req, "ACT", trigger="alm-3107"),
+                  **_verified(req))
+    res = run_playbook("clear_alarm.yml", ev)
+    assert res.rc != 0
+    assert res.artifacts["alarm_clear"] == {"status": "failed"}
     assert _writes(stack, "tmf642") == []
 
 

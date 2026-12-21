@@ -5,7 +5,7 @@ schema_version: '1'
 family: crc-bfd-flap
 variants: [no-write]
 stage: assist
-risk_class: write_low
+risk_class: write_high
 fictitious: true
 ground_truth_status: pending operator SME sign-off
 fixed_time: '2026-11-04T11:00:00Z'
@@ -90,6 +90,7 @@ steps:
     arguments: {alarm_id: alm-4212}
   expect: {status: ok}
 - action_request:
+    trigger_alarm_id: alm-4212
     request:
       kind: action_request
       schema_version: '1'
@@ -98,7 +99,7 @@ steps:
       submitted_at: '2026-11-04T11:04:00Z'
       agent_identity: noc-triage-agent
       capability: router.restart_interface
-      risk_class: write_low
+      risk_class: write_high
       proposed_step:
         summary: Restart interface eth1 on r5
         parameters: {device: r5, interface: eth1}

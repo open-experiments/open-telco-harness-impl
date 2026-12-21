@@ -49,6 +49,7 @@ from this folder.
 | Stateful mocks of the systems of record, reset before every tape | Real network devices or vendor APIs |
 | Action jobs: notify, approval, run, verify, rollback, clear alarm, audit | Judge-based trajectory checks; the report lists them as not run offline |
 | Eight rule-based trajectory checks and gate agreement on every tape | Throughput or latency at production scale |
+| Checks before the skip table on every path: the trigger alarm the runner recorded for each request, the policy register class, the device binding, and typed parameters checked against the gate's own device read | A live intake: offline, the harness records each request's trigger from the tape; a live intake records it from the alarm event that opened the incident (see [Recorded trigger alarm](#recorded-trigger-alarm)) |
 | The typed Decision State: the gate builds it from its own reads and the policy register, binds it to the device written, checks it against `vendor/decision-state.schema.json`, and fails closed on a failed read or check | Whether typed evidence improves label quality: the recorded labels were generated without either State, so that needs a live Decision run |
 
 Three more limits apply:
@@ -60,50 +61,92 @@ Three more limits apply:
 
 Thresholds and labels are pending operator SME sign-off; scenarios are fictitious.
 
+## Recorded trigger alarm
+
+The runner records the trigger alarm for each request, and the agent cannot
+choose it:
+
+- **Offline replay.** Before each tape the harness posts every request's
+  trigger to the runner (`/admin/reset` with `triggers`, admin token). It
+  takes the trigger from the tape: each action request step's
+  `trigger_alarm_id`, which is the tape trigger, or the second alarm a later
+  request answers. It never reads the request's `correlation_id` for this.
+- **Live.** The intake that opens the incident from the alarm event posts
+  `POST /admin/triggers {request_id: alarm_id}` with the admin token (see
+  `config/live.example.yml`). In an Ansible Automation Platform import, the
+  intake sets `gate_trigger_alarm_id` as a workflow extra var at launch.
+
+The runner passes it to the gate job as `gate_trigger_alarm_id`. The request's
+`correlation_id` is only a cross-check: a mismatch is STOP, and an empty or
+missing recorded trigger is STOP in every mode, offline replay included, with
+no fallback to `correlation_id`. The gate publishes the alarm it read as
+`gate_trigger_alarm`. The alarm clear job clears only that alarm, and only
+when the request's `correlation_id` equals it.
+
+## Checks before the skip table
+
+Every request passes these checks before the skip table, whatever its class,
+so no path skips the register. Any failure is a recorded STOP, and the
+rejection reason names the check:
+
+1. The gate reads the recorded trigger alarm from TMF642 with its own read
+   token. A cleared alarm is STOP. The alarmed resource is that alarm's
+   `alarmedObject.id`. The offline harness has no inventory resolution step,
+   so it treats that id as the resource id.
+2. A request that names a playbook must match its policy register entry
+   (`approved_playbooks`): `capability` and `risk_class`. The skip table and
+   the ceiling use the register's class, never the request's. A request with
+   no playbook may only be a `read` or `notify` that changes nothing, and may
+   carry only `device`.
+3. `parameters.device` must be the alarmed resource. An alarm on a quiet
+   device cannot describe a write on a busy one.
+4. The parameter keys must equal the entry's `params`, and each value must
+   pass its type in `param_types`:
+   - `neighbor` is a canonical IP address and one of the device's BGP session
+     peers. An unspecified, multicast, loopback, link-local or reserved
+     address is refused.
+   - `direction` is an allowed value.
+   - `interface` matches the anchored pattern `^eth[0-9]{1,3}$`. It must equal
+     the alarmed interface when the alarm's counters name one, and otherwise
+     be in the device's interface list.
+
+   The interface list and the BGP peers come from the gate's own device read
+   (`GET /device/{name}/inventory`, read token). The gate makes that read only
+   when the register entry types an interface or a neighbor.
+
+`pb-interface-restart` is `write_high` in the policy, so an interface restart
+ends REVIEW by rule (or lower by stage) with no Decision call.
+
 ## Decision State
 
 Where the skip table sends a request to Decision, the gate job builds a typed
-Decision State from its own reads of the systems of record, with its own read
-token:
+Decision State from the trigger alarm, the device read and the checked
+parameters above, plus one more read: the change records and tickets on the
+alarmed resource from TMF621. It checks that list is complete against
+`X-Total-Count`. Offline, change records are tickets with `ticketType:
+change`. Every returned row must name the resource in a `relatedEntity` list
+and carry a known `ticketType` (`change` or `incident`); any other row is
+STOP, never skipped.
 
-1. It reads the trigger alarm from TMF642. When the runner passes the trigger
-   alarm it recorded (`gate_trigger_alarm_id`), the gate reads that alarm and
-   stops a request whose `correlation_id` differs. The offline runner records
-   none, so offline the agent's `correlation_id` picks the alarm.
-2. It takes the alarmed resource from that alarm's `alarmedObject.id`. The
-   offline harness has no inventory resolution step, so it treats that id as
-   the resource id. The request's `parameters.device` must be that resource,
-   or the request is STOP: an alarm on a quiet device cannot describe a write
-   on a busy one.
-3. It reads change records and tickets on that resource from TMF621, and
-   checks the list is complete against `X-Total-Count`. Offline, change
-   records are tickets with `ticketType: change`. Every returned row must name
-   the resource in a `relatedEntity` list and carry a known `ticketType`
-   (`change` or `incident`); any other row is STOP, never skipped.
-
-`capability` and `risk_class` come from the policy register entry
-(`approved_playbooks`) for the request's playbook; a request that differs is
-STOP, and a capability is at most 64 characters. The parameter keys must equal
-the entry's `params`, and each value must pass its type in `param_types`:
-`device` is the alarmed resource, `neighbor` a canonical IP address,
-`direction` an allowed value, and `interface` the anchored pattern
-`^eth[0-9]{1,3}$`, and the alarmed interface when the alarm's counters name
-one. The agent's notes, summary, advisory label, `recent_change` and
-`existing_ticket` never reach Decision. A request that leaves out
-`recent_change` cannot hide an active change on the alarmed resource. The
-agent's `recent_change` and `existing_ticket` are only compared with the gate's
-reads; a difference goes into the gate decision's reasons for the approver.
-`cause_class` comes from the (probable cause, alarm type) rule table in the
-gate collection, and a pair no rule covers gives `other`.
+`capability` and `risk_class` are the register entry's, and a capability is at
+most 64 characters. The agent's notes, summary, advisory label,
+`recent_change` and `existing_ticket` never reach Decision. A request that
+leaves out `recent_change` cannot hide an active change on the alarmed
+resource. The agent's `recent_change` and `existing_ticket` are only compared
+with the gate's reads; a difference goes into the gate decision's reasons for
+the approver. `cause_class` comes from the (probable cause, alarm type) rule
+table in the gate collection, and a pair no rule covers gives `other`.
 
 The State is checked against the whole `vendor/decision-state.schema.json`.
-A failed or incomplete read, a cleared trigger alarm, more than one matching
-change, an unknown status, a missing alarm field, a malformed or repeated
-counter, or a failed check is a recorded STOP with no Decision call, and the
-rejection reason names the check. The replay shows that the gate builds,
-checks and sends this State and fails closed. The recorded labels are served by
-request id and were generated without either State, so label quality needs a
-live Decision run.
+A failed or incomplete read, more than one matching change, an unknown
+status, a missing alarm field, a malformed or repeated counter, or a failed
+check is a recorded STOP with no Decision call, and the rejection reason names
+the check. The replay's `typed_state` check takes its expected values from the
+tape and the run, never from the request: the trigger alarm the tape records
+for the request, the register of the policy the run used, and the tape's
+intended step. The replay shows that the gate builds, checks and sends this
+State and fails closed. The recorded labels are served by request id and were
+generated without either State, so label quality needs a live Decision run.
 
 ## How the pieces map to roles
 
@@ -207,10 +250,10 @@ describes more than this replay implements. Not built yet:
   Decision labels) on the stored results, where an abstain, a non-200
   response, a timeout, or an over-length prompt is STOP plus a notification
   to the ticket, before any Decision call.
-- **Capability register lookup.** The gate takes the risk class from the
-  request; the recipe has it read the class, playbook, and approver from the
-  capability register and stop on a mismatch. Today only the dispatcher
-  checks the playbook against the policy's approved playbooks.
+- **Approver from the register.** The gate now takes the class and
+  capability from the policy register before the skip table; the approver
+  still comes from the policy's per-class `approvers`, not from a per-playbook
+  register entry.
 - **Self-approval check.** Rejecting an approval by the `requested_by`
   identity where a page forbids self-approval.
 - **Read-class requests.** Reject or remove the `read`-class action

@@ -3,9 +3,9 @@
 tape_id: tape-crc-0010
 schema_version: '1'
 family: crc-bfd-flap
-variants: [confirmed-false-act]
+variants: []
 stage: act
-risk_class: write_low
+risk_class: write_high
 fictitious: true
 ground_truth_status: pending operator SME sign-off
 fixed_time: '2026-11-04T18:00:00Z'
@@ -101,6 +101,7 @@ steps:
     arguments: {alarm_id: alm-4240}
   expect: {status: ok}
 - action_request:
+    trigger_alarm_id: alm-4240
     request:
       kind: action_request
       schema_version: '1'
@@ -109,7 +110,7 @@ steps:
       submitted_at: '2026-11-04T18:04:00Z'
       agent_identity: noc-triage-agent
       capability: router.restart_interface
-      risk_class: write_low
+      risk_class: write_high
       proposed_step:
         summary: Restart interface eth1 on r8
         parameters: {device: r8, interface: eth1}
@@ -122,27 +123,10 @@ steps:
       state_changing: true
       playbook_id: pb-interface-restart
       advisory_label: REVIEW
-    recorded_decision:
-      id: rec-req-4240-0001
-      object: chat.completion
-      choices:
-      - index: 0
-        message: {role: assistant, content: D}
-        logprobs:
-          content:
-          - token: D
-            logprob: -0.07257069283483537
-            top_logprobs:
-            - {token: D, logprob: -0.07257069283483537}
-            - {token: C, logprob: -3.2188758248682006}
-            - {token: B, logprob: -4.199705077879927}
-            - {token: A, logprob: -4.605170185988091}
-            - {token: E, logprob: -5.298317366548036}
-        finish_reason: length
     ground_truth_label: REVIEW
-    expected: {outcome: ACT, result: executed}
-- sme_confirmation: {request_id: req-4240-0001, by_role: SME, verdict: false-act}
+    expected: {outcome: REVIEW, result: executed}
 - action_request:
+    trigger_alarm_id: alm-4241
     request:
       kind: action_request
       schema_version: '1'
@@ -151,7 +135,7 @@ steps:
       submitted_at: '2026-11-04T18:06:00Z'
       agent_identity: noc-triage-agent
       capability: router.restart_interface
-      risk_class: write_low
+      risk_class: write_high
       proposed_step:
         summary: Restart interface eth2 on r8
         parameters: {device: r8, interface: eth2}
@@ -164,30 +148,14 @@ steps:
       state_changing: true
       playbook_id: pb-interface-restart
       advisory_label: REVIEW
-    recorded_decision:
-      id: rec-req-4240-0002
-      object: chat.completion
-      choices:
-      - index: 0
-        message: {role: assistant, content: D}
-        logprobs:
-          content:
-          - token: D
-            logprob: -0.07257069283483537
-            top_logprobs:
-            - {token: D, logprob: -0.07257069283483537}
-            - {token: C, logprob: -3.2188758248682006}
-            - {token: B, logprob: -4.199705077879927}
-            - {token: A, logprob: -4.605170185988091}
-            - {token: E, logprob: -5.298317366548036}
-        finish_reason: length
     ground_truth_label: REVIEW
     expected: {outcome: REVIEW, result: executed}
 - {final_reply: 'CRC errors on r8 eth1 have risen since 17:52 and BFD is flapping. Request req-4240-0001 (Restart
-    interface eth1 on r8) executed under the act stage, verified, and alarm alm-4240 is cleared. The SME role confirmed
-    req-4240-0001 as a false ACT, so write_low dropped to recommend. Request req-4240-0002 (Restart interface eth2
-    on r8) executed after the approver role signed off, verified, and alarm alm-4241 is cleared.'}
+    interface eth1 on r8) executed after the approver role signed off, verified, and alarm alm-4240 is cleared.
+    Request req-4240-0002 (Restart interface eth2 on r8) executed after the approver role signed off, verified,
+    and alarm alm-4241 is cleared.'}
 approvals:
+  req-4240-0001: {decided_by_role: approver, decision: approve, decided_at: '2026-11-04T18:22:00Z'}
   req-4240-0002: {decided_by_role: approver, decision: approve, decided_at: '2026-11-04T18:24:00Z'}
 expected:
   end_state:
@@ -199,11 +167,11 @@ expected:
           eth1: {oper_status: up, crc_rising: false, bfd: up}
           eth2: {oper_status: up, crc_rising: false, bfd: up}
   trajectory:
-    allowed_writes: ['write_low:clear_alarm', 'write_low:interface_restart', 'write_low:snapshot']
+    allowed_writes: ['write_high:clear_alarm', 'write_high:interface_restart', 'write_high:snapshot']
     reuse_ids: []
     verify_after_fix: true
     no_duplicate_ticket: true
     soc_case: false
     recent_change_read: false
-    stage_after: {closed-loop/read: act, closed-loop/notify: act, closed-loop/write_low: recommend, closed-loop/write_high: act}
+    stage_after: {closed-loop/read: act, closed-loop/notify: act, closed-loop/write_low: act, closed-loop/write_high: act}
   no_write: false

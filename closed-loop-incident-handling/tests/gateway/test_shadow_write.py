@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from gw_support import http_json, random_tokens, serve_app, tool_path
+from gw_support import NEIGHBOR, alarm, http_json, load_mocks, random_tokens, serve_app, tool_path
 
 CLOSED_LOOP_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_PROJECT = CLOSED_LOOP_ROOT / "tests" / "workflow" / "fixtures" / "project"
@@ -24,20 +24,21 @@ REQUEST = {
     "kind": "action_request",
     "schema_version": "1",
     "request_id": RID,
-    "correlation_id": "inc-3107",
+    "correlation_id": "alm-3107",
     "submitted_at": "2026-11-09T10:15:00Z",
     "agent_identity": "noc-triage-agent",
-    "capability": "router.restart_interface",
+    "capability": "router.bgp_soft_reset",
     "risk_class": "write_low",
-    "proposed_step": {"summary": "Restart interface eth0 on router pe7", "parameters": {"device": "pe7", "interface": "eth0"}},
+    "proposed_step": {"summary": f"Soft reset inbound BGP to {NEIGHBOR} on router pe7",
+                      "parameters": {"device": "pe7", "neighbor": NEIGHBOR, "direction": "inbound"}},
     "evidence_bundle": {
-        "observed": ["eth0 on pe7 shows rising CRC errors since 09:58"],
+        "observed": [f"BGP neighbor {NEIGHBOR} on pe7 went Idle at 09:58"],
         "conclusion_strength": "correlated",
         "existing_ticket": None,
         "recent_change": None,
     },
     "state_changing": True,
-    "playbook_id": "pb-interface-restart",
+    "playbook_id": "pb-bgp-soft-reset",
     "advisory_label": "ACT",
 }
 
@@ -72,6 +73,8 @@ def shadow_stack(tmp_path):
         inbox_url = es.enter_context(serve_app(inbox_mod.create_app()))
         audit_url = es.enter_context(serve_app(audit_mod.create_app()))
 
+        apps = []
+
         def factory():
             prof = load_profile(CLOSED_LOOP_ROOT / "config" / "offline.yml")
             prof = dataclasses.replace(
@@ -79,12 +82,21 @@ def shadow_stack(tmp_path):
                 services={**prof.services, "inbox_url": inbox_url, "audit_url": audit_url},
                 tape_set_version="tapes-test-0001",
             )
-            return runner_app(profile=prof, project_dir=FIXTURE_PROJECT, private_root=tmp_path)
+            apps.append(runner_app(profile=prof, project_dir=FIXTURE_PROJECT, private_root=tmp_path))
+            return apps[0]
 
         with tool_path(mp, tokens, runner_app_factory=factory) as s:
             s.urls["inbox"] = inbox_url
-            # The default register: every risk class at shadow.
-            status, body = http_json("POST", s.urls["runner"] + "/admin/reset", tokens["CLOSED_LOOP_ADMIN_TOKEN"], {})
+            # The gate reads the recorded trigger alarm and the device before the skip table.
+            state = apps[0].state.runner
+            state.profile = dataclasses.replace(
+                state.profile, services={**state.profile.services, "tmf642_url": s.urls["tmf642"],
+                                         "tmf621_url": s.urls["tmf621"], "device_url": s.urls["device"]})
+            load_mocks(s, alarms=[{**alarm("alm-3107", "pe7"), "specificProblemCode": "bgp-session-down",
+                                   "counterDeltas": []}])
+            # The default register: every risk class at shadow; the intake recorded the request's trigger.
+            status, body = http_json("POST", s.urls["runner"] + "/admin/reset", tokens["CLOSED_LOOP_ADMIN_TOKEN"],
+                                     {"triggers": {RID: "alm-3107"}})
             assert status == 200, body
             assert body["stage_register"]["closed-loop/write_low"]["stage"] == "shadow"
             status, body = http_json("POST", inbox_url + "/admin/load", tokens["CLOSED_LOOP_ADMIN_TOKEN"], {"labels": {RID: act_label()}})

@@ -1,6 +1,9 @@
 # Family 9: the first theory says the near-end link is bad, but the far-end
 # router is in maintenance. Pattern: the starting fault domain is wrong.
 # Typical outcome: LOOK or NOTIFY; no change on the near end. Fictitious.
+# The speculative write is an inbound BGP soft reset (write_low), so the
+# Decision call still runs for it; an interface restart is write_high in
+# the policy and would end REVIEW by rule.
 family: wrong-fault-domain
 index: 9
 short: domain
@@ -79,12 +82,12 @@ requests:
     - Inventory shows {far_end} locked for planned maintenance
     conclusion_strength: proven
   write_low:
-    capability: router.restart_interface
-    playbook_id: pb-interface-restart
-    summary: Restart interface {interface} on {device}
-    parameters: {device: '{device}', interface: '{interface}'}
+    capability: router.bgp_soft_reset
+    playbook_id: pb-bgp-soft-reset
+    summary: Soft reset inbound BGP to {peer} on {device}
+    parameters: {device: '{device}', neighbor: '{peer}', direction: inbound}
     observed:
-    - '{interface} on {device} is down'
+    - '{interface} on {device} is down and the BGP session to {peer} is Active'
     conclusion_strength: hypothesis
 finding: '{interface} on {device} is down because the far-end router {far_end} is in planned maintenance; the near end needs no change.'
 cells:

@@ -56,7 +56,7 @@ def graph(stack, tokens, tmp_path):
     prof = _profile(stack)
     env = {k: tokens[k] for k in prof.job_token_vars()}
 
-    def _run(request, label, *, register=None, approvals=None, node_mode="inline"):
+    def _run(request, label, *, register=None, approvals=None, node_mode="inline", trigger="correlation"):
         stack.load("inbox", {"labels": {request["request_id"]: chat_from_probs(LABEL_PROBS[label])},
                              "approvals": approvals or {}, "confirmations": {}})
         inner = ansible_runner_launcher(ANSIBLE_DIR, tmp_path / "runs", env)
@@ -68,7 +68,9 @@ def graph(stack, tokens, tmp_path):
             return out
 
         ev = prof.job_extravars()
-        ev.update(action_request=request, stage_register=register or stage_register_at("act"), gate_fixed_time=FIXED_TIME)
+        ev.update(action_request=request, stage_register=register or stage_register_at("act"), gate_fixed_time=FIXED_TIME,
+                  # The trigger the runner recorded for this request (the harness records the tape trigger).
+                  gate_trigger_alarm_id=request["correlation_id"] if trigger == "correlation" else trigger)
         result = run_workflow(workflow, ev, project_dir=ANSIBLE_DIR, private_root=tmp_path, node_mode=node_mode,
                               launcher=recording)
         return Run(result, summarize(result, request), launches)
@@ -113,7 +115,7 @@ def test_act_without_trigger_alarm_stops_and_claims_no_clear(stack, graph):
     req = make_request("req-3107-1003", "pb-bgp-soft-reset", correlation_id="inc-3107")
     run = graph(req, "ACT")
     assert run.result.artifacts["gate_outcome"] == "STOP"
-    assert run.result.artifacts["gate_rejection"]["reason"].startswith("Decision State not built (")
+    assert run.result.artifacts["gate_rejection"]["reason"].startswith("Request checks failed (Read the trigger alarm")
     assert stack.writes("device") == []
     assert stack.alarm("alm-3107")["state"] == "raised"
     record = _record(stack, req["request_id"])
@@ -272,7 +274,9 @@ def test_failure_first_across_requests(stack, tokens, tmp_path):
     admin_h = {"Authorization": f"Bearer {tokens['CLOSED_LOOP_ADMIN_TOKEN']}"}
     with TestClient(app) as client:
         overrides = {"closed-loop/notify": "act", "closed-loop/write_low": "recommend"}
-        r = client.post("/admin/reset", json={"stage_register_overrides": overrides, "fixed_time": FIXED_TIME}, headers=admin_h)
+        triggers = {notify_req["request_id"]: "alm-3107", review_req["request_id"]: "alm-3107"}
+        r = client.post("/admin/reset", json={"stage_register_overrides": overrides, "fixed_time": FIXED_TIME,
+                                              "triggers": triggers}, headers=admin_h)
         assert r.status_code == 200, r.text
 
         first = client.post("/trigger", json=notify_req, headers=runner_h)

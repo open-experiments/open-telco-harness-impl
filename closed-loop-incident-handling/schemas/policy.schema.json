@@ -63,7 +63,7 @@
             "maxLength": 64,
             "pattern": "^[a-z][a-z0-9_]{0,63}(\\.[a-z][a-z0-9_]{0,63})+$"
           },
-          "risk_class": { "enum": ["write_low", "write_high"] },
+          "risk_class": { "description": "The class the skip table and the ceiling use for a request naming this playbook; the gate checks the register before the skip table on every path.", "enum": ["write_low", "write_high"] },
           "params": {
             "type": "array",
             "uniqueItems": true,
@@ -71,7 +71,7 @@
             "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
           },
           "param_types": {
-            "description": "One type per entry in params (the gate stops when a key has no type). device must be alarmed_resource.",
+            "description": "One type per entry in params (the gate stops when a key has no type). device must be alarmed_resource. An ip_address value must be one of the device's BGP session peers and not unspecified, multicast, loopback, link-local or reserved; an interface the alarm does not name must be in the device's interface list (both from the gate's own device read).",
             "type": "object",
             "required": ["device"],
             "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },

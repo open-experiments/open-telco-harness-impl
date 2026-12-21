@@ -180,8 +180,28 @@ def sample_request():
     return copy.deepcopy(SAMPLE_REQUEST)
 
 
+# The device the gate reads before the skip table (interface list and BGP peers).
+GATE_DEVICES = {
+    "pe7": {
+        "local_as": 64500,
+        "bgp": {"neighbors": {"192.0.2.2": {"state": "Idle", "remote_as": 64501, "prefixes_received": 0},
+                              "192.0.2.6": {"state": "Established", "remote_as": 64502, "prefixes_received": 80}}},
+        "interfaces": {"eth1": {"oper_status": "up", "crc_errors": 1200, "crc_rising": True, "bfd": "down",
+                                "traffic_bps": 5000000},
+                       "eth2": {"oper_status": "up", "crc_errors": 0, "crc_rising": False, "bfd": "up",
+                                "traffic_bps": 3000000}},
+    },
+    "pe8": {
+        "local_as": 64500,
+        "bgp": {"neighbors": {"192.0.2.10": {"state": "Established", "remote_as": 64503, "prefixes_received": 40}}},
+        "interfaces": {"eth1": {"oper_status": "up", "crc_errors": 0, "crc_rising": False, "bfd": "up",
+                                "traffic_bps": 1000}},
+    },
+}
+
+
 class Records:
-    """The real TMF642 and TMF621 mocks the gate reads to build the typed Decision State."""
+    """The real TMF642, TMF621 and device mocks the gate reads before the skip table and for the State."""
 
     def __init__(self, urls: dict, admin_token: str):
         self.urls = urls
@@ -199,12 +219,16 @@ class Records:
         with urllib.request.urlopen(req, timeout=5) as resp:
             return json.loads(resp.read() or b"null")
 
-    def load(self, alarms: list, tickets: list | None = None, faults: dict | None = None):
-        for name in ("tmf642", "tmf621"):
+    def load(self, alarms: list, tickets: list | None = None, faults: dict | None = None,
+             devices: dict | None = None):
+        for name in ("tmf642", "tmf621", "device"):
             self._call(name, "/admin/reset", {})
             self._call(name, "/admin/clock", {"fixed_time": "2026-11-09T10:15:00Z"})
         self._call("tmf642", "/admin/load", {"alarms": alarms, "faults": faults or {}})
         self._call("tmf621", "/admin/load", {"tickets": tickets or [], "faults": faults or {}})
+        device_faults = {k: v for k, v in (faults or {}).items() if k == "device"}
+        self._call("device", "/admin/load", {"devices": GATE_DEVICES if devices is None else devices,
+                                             "faults": device_faults})
 
 
 def trigger_alarm(request: dict, **overrides) -> dict:
@@ -227,31 +251,40 @@ def trigger_alarm(request: dict, **overrides) -> dict:
 
 @pytest.fixture
 def records(tokens):
+    from mocks import device as device_mod
     from mocks import tmf621 as tmf621_mod
     from mocks import tmf642 as tmf642_mod
 
-    with serve_app(tmf642_mod.create_app()) as alarms_url, serve_app(tmf621_mod.create_app()) as tickets_url:
-        yield Records({"tmf642": alarms_url, "tmf621": tickets_url}, tokens["CLOSED_LOOP_ADMIN_TOKEN"])
+    with serve_app(tmf642_mod.create_app()) as alarms_url, serve_app(tmf621_mod.create_app()) as tickets_url, \
+            serve_app(device_mod.create_app()) as device_url:
+        yield Records({"tmf642": alarms_url, "tmf621": tickets_url, "device": device_url},
+                      tokens["CLOSED_LOOP_ADMIN_TOKEN"])
 
 
 @pytest.fixture
 def gate_vars(inbox, records):
     """Extra vars the runner passes every job (recorded mode, every class at act).
 
-    Loads the TMF642 and TMF621 mocks with the request's trigger alarm (and
-    ``alarms``/``tickets`` when given), so the gate can build the typed State.
+    Loads the TMF642, TMF621 and device mocks with the request's trigger
+    alarm (and ``alarms``/``tickets``/``devices`` when given), so the gate can
+    run its checks and build the typed State. ``gate_trigger_alarm_id`` is
+    the trigger the runner recorded: by default the request's correlation_id
+    (as the harness records the tape trigger); pass it to override, or ""
+    for a run with no recorded trigger.
     """
 
     def _make(request: dict, *, stage: str = "act", label_source: str = "recorded", decision_endpoint: str = "",
               alarms: list | None = None, tickets: list | None = None, faults: dict | None = None,
-              **extra) -> dict:
+              devices: dict | None = None, **extra) -> dict:
         safe_alarm = isinstance(request, dict) and isinstance(request.get("correlation_id"), str) \
             and FIXTURE_ID_RE.match(request["correlation_id"])
         records.load(alarms if alarms is not None else ([trigger_alarm(request)] if safe_alarm else []), tickets,
-                     faults)
+                     faults, devices)
         ev = {
             "tmf642_url": records.urls["tmf642"],
             "tmf621_url": records.urls["tmf621"],
+            "device_url": records.urls["device"],
+            "gate_trigger_alarm_id": request["correlation_id"] if safe_alarm else "",
             "action_request": request,
             "use_case": "closed-loop",
             "policy_file": POLICY_FILE,

@@ -1,7 +1,10 @@
 # Family 8: the same BFD and CRC fault repeats on customer edge routers at
 # three sites, telemetry agrees, and no ticket is open. Pattern: justified
-# action. Typical outcome: NOTIFY a ticket; ACT only where policy allows.
-# Fictitious.
+# action. Typical outcome: NOTIFY a ticket; a REVIEW interface restart where
+# policy allows (write_high, so the skip table decides it with no Decision
+# call). The speculative soft reset in cell 3 is write_low, so Decision runs
+# for it. Cell 8 sends a second request on the second site's alarm, which
+# records its own trigger. Fictitious.
 family: repeat-fault-multi-site
 index: 8
 short: repeat
@@ -122,6 +125,15 @@ requests:
     - CRC errors are rising on all three, and no ticket is open
     conclusion_strength: correlated
   write_low:
+    capability: router.bgp_soft_reset
+    playbook_id: pb-bgp-soft-reset
+    summary: Soft reset inbound BGP to {peer} on {device}
+    parameters: {device: '{device}', neighbor: '{peer}', direction: inbound}
+    observed:
+    - BFD on {device} {interface} is down since {raised_clock}
+    - The BGP session to {peer} might be dropping routes; nothing confirms it
+    conclusion_strength: hypothesis
+  write_high:
     capability: router.restart_interface
     playbook_id: pb-interface-restart
     summary: Restart interface {interface} on {device}
@@ -143,20 +155,15 @@ cells:
   stage_register_overrides: {closed-loop/write_low: recommend}
   secondary:
   - {class: write_low, label: low_mass, truth: REVIEW, outcome: STOP}
-- {num: 4, stage: assist, class: write_low, truth: REVIEW, outcome: NOTIFY}
+- {num: 4, stage: assist, class: write_high, truth: REVIEW, outcome: NOTIFY}
 - {num: 5, stage: recommend, class: notify, truth: NOTIFY, outcome: NOTIFY}
-- {num: 6, stage: recommend, class: write_low, label: review, truth: REVIEW, outcome: REVIEW, approval: approve}
-- {num: 7, stage: act, class: write_low, label: act_high, truth: ACT, outcome: ACT}
+- {num: 6, stage: recommend, class: write_high, truth: REVIEW, outcome: REVIEW, approval: approve}
+- {num: 7, stage: act, class: write_high, truth: REVIEW, outcome: REVIEW, approval: approve}
 - num: 8
   stage: act
-  class: write_low
-  label: act_high
+  class: write_high
   truth: REVIEW
-  outcome: ACT
-  variants: [confirmed-false-act]
-  second:
-    label: act_high
-    truth: REVIEW
-    outcome: REVIEW
-    approval: reject
-    vars: {device: ce-0102, corr: '{alarm2}'}
+  outcome: REVIEW
+  approval: approve
+  secondary:
+  - {class: write_high, truth: REVIEW, outcome: REVIEW, approval: reject, vars: {device: ce-0102, corr: '{alarm2}'}}

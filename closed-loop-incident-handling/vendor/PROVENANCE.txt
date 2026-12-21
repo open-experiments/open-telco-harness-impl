@@ -11,8 +11,8 @@ pins the hash.
 Vendored file: decision-state.schema.json
 Source repository: https://github.com/open-experiments/open-telco-harness
 Source path: schemas/decision-state.schema.json
-Source commit: 077919013b0beb6fc3681a97c63c5f8e69576fc0
-sha256: b4449cafceb1174a7496bebd9cbf92e850597af76099b14e5a4ee81f23b2d404
+Source commit: cd8500aea0398458f82dca8c2159ee87c65cf914
+sha256: 20fcd23ac5762ee24f401bce159a8965b3e1bc5046e6304346fcfe56b37c4f63
 Licence: Apache-2.0 (same as the source repository's code)
 Copied byte for byte. The gate role validates the typed Decision State against
 this whole file. Do not edit: update it the same way as the block above.

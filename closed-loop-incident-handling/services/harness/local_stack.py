@@ -135,4 +135,5 @@ def start_stack(profile, tmp_dir) -> Iterator[Stack]:
             label_source=prof.label_source,
             agent_driver=str(profile_doc.get("agent_driver", "planner")),
             use_case=prof.use_case,
+            policy_file=prof.policy_file,
         )

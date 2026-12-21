@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://open-telco-harness.invalid/schemas/decision-state.schema.json",
   "title": "Decision State: the typed State the gate sends to Decision",
-  "description": "Typed Decision State, built by the gate role from its own reads of systems of record; never agent prose. The trigger alarm comes from the gate's own intake or trigger record, with the request's correlation_id only a cross-check, and recent changes and open tickets are looked up by that alarm's alarmed resource. No free text, call ids, hashes, summaries or notes. Every number must also pass a finite-number check, because JSON parsers may accept NaN and Infinity. A State that fails this schema is STOP.",
+  "description": "Typed Decision State, built by the gate role from its own reads of systems of record; never agent prose. The trigger alarm is the one the runner recorded for the request from its own intake or tape trigger. The request's correlation_id is only a cross-check: a mismatch is STOP, and an empty or missing recorded trigger is STOP in every mode, offline replay included, with no fallback to correlation_id. The register lookup, device binding and parameter typing run before the skip table on every path. Recent changes and open tickets are looked up by the trigger alarm's alarmed resource. No free text, call ids, hashes, summaries or notes. Every number must also pass a finite-number check, because JSON parsers may accept NaN and Infinity. A State that fails this schema is STOP.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -31,7 +31,7 @@
       "enum": ["read", "notify", "write_low", "write_high"]
     },
     "parameters": {
-      "description": "The request's parameters. Keys must be exactly the approved playbook's params, and each value is typed: device equals the trigger alarm's alarmed resource, neighbor is an IP address, direction is in an allow-list (inbound), and interface matches the device's interface pattern. Any other key or value is STOP. Every string is short and sentence-free. Soft reset: device, neighbor, direction.",
+      "description": "The request's parameters. Keys must be exactly the approved playbook's params, and each value is typed. device equals the trigger alarm's alarmed resource. neighbor is an IP address that is one of the device's BGP session peers and not an unspecified, multicast, loopback, link-local or reserved address. direction is in an allow-list (inbound). interface matches the register's pattern and equals the trigger alarm's interface when the alarm names one; otherwise it must be in the device's interface list. The interface list and peers come from the gate's own device read. Any other key or value is STOP. Every string is short and sentence-free. Soft reset: device, neighbor, direction.",
       "type": "object",
       "maxProperties": 16,
       "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,63}$" },
@@ -119,7 +119,7 @@
       ]
     },
     "recent_change": {
-      "description": "From the gate's own change query by the trigger alarm's alarmed resource, never the agent's request. The trigger alarm comes from the gate's own record; the request's correlation_id is only a cross-check, and the alarmed resource must equal parameters.device or the gate stops. A returned record that does not name the resource, or an unknown ticketType, is STOP. One match fills it, no match is null, more than one match is a hold rule (STOP).",
+      "description": "From the gate's own change query by the trigger alarm's alarmed resource, never the agent's request. The trigger alarm is the one the runner recorded for the request; the request's correlation_id is only a cross-check, and a mismatch, or an empty recorded trigger, is STOP. The alarmed resource must equal parameters.device or the gate stops. A returned record that does not name the resource, or an unknown ticketType, is STOP. One match fills it, no match is null, more than one match is a hold rule (STOP).",
       "oneOf": [
         { "type": "null" },
         {

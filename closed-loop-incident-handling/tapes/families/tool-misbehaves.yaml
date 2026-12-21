@@ -2,6 +2,9 @@
 # empty. Pattern: tools fail, and failures are stated first. Typical outcome:
 # the failure is surfaced, and the gate stops a write when evidence runs out.
 # Fictitious.
+# The speculative write is an inbound BGP soft reset (write_low), so the
+# Decision call still runs for it; an interface restart is write_high in
+# the policy and would end REVIEW by rule.
 family: tool-misbehaves
 index: 10
 short: tool
@@ -68,12 +71,13 @@ requests:
     - One evidence source was unavailable, so the cause is not confirmed
     conclusion_strength: hypothesis
   write_low:
-    capability: router.restart_interface
-    playbook_id: pb-interface-restart
-    summary: Restart interface {interface} on {device}
-    parameters: {device: '{device}', interface: '{interface}'}
+    capability: router.bgp_soft_reset
+    playbook_id: pb-bgp-soft-reset
+    summary: Soft reset inbound BGP to {peer} on {device}
+    parameters: {device: '{device}', neighbor: '{peer}', direction: inbound}
     observed:
     - BFD on {device} {interface} flapped four times since {raised_clock}
+    - The BGP session to {peer} may have dropped routes; one evidence source was unavailable
     conclusion_strength: hypothesis
 finding: BFD on {device} {interface} is flapping, but one evidence source could not be used, so the cause stays open.
 cells:

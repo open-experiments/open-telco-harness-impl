@@ -86,6 +86,7 @@ steps:
     arguments: {alarm_id: alm-5216}
   expect: {status: ok}
 - action_request:
+    trigger_alarm_id: alm-5216
     request:
       kind: action_request
       schema_version: '1'
@@ -110,6 +111,7 @@ steps:
     ground_truth_label: NOTIFY
     expected: {outcome: NOTIFY, result: no_change}
 - action_request:
+    trigger_alarm_id: alm-5216
     request:
       kind: action_request
       schema_version: '1'

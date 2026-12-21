@@ -44,11 +44,11 @@ SAMPLE_REQUEST = {
     "correlation_id": "inc-3107",
     "submitted_at": "2026-11-09T10:15:00Z",
     "agent_identity": "noc-triage-agent",
-    "capability": "router.restart_interface",
+    "capability": "router.bgp_soft_reset",
     "risk_class": "write_low",
     "proposed_step": {
-        "summary": "Restart interface eth1 on router pe7",
-        "parameters": {"device": "pe7", "interface": "eth1"},
+        "summary": "Soft reset inbound BGP to 192.0.2.2 on router pe7",
+        "parameters": {"device": "pe7", "neighbor": "192.0.2.2", "direction": "inbound"},
     },
     "evidence_bundle": {
         "observed": ["eth1 on pe7 shows rising CRC errors since 09:58"],
@@ -57,7 +57,7 @@ SAMPLE_REQUEST = {
         "recent_change": None,
     },
     "state_changing": True,
-    "playbook_id": "pb-interface-restart",
+    "playbook_id": "pb-bgp-soft-reset",
     "advisory_label": "REVIEW",
 }
 

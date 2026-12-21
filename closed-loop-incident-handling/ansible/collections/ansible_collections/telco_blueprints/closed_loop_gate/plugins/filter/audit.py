@@ -61,9 +61,27 @@ def safe_device(action_request):
 
 
 def trigger_alarm_id(action_request):
-    """The trigger alarm id: the request's correlation_id when it is an alarm id, else ''."""
+    """The alarm id a ticket names: the request's correlation_id when it is an alarm id, else ''.
+
+    Used for ticket text only; the gate has already required the
+    correlation_id to equal the recorded trigger. The alarm clear never uses
+    it (see recorded_alarm_id).
+    """
     cid = _request(action_request).get("correlation_id")
     return cid if isinstance(cid, str) and ALARM_ID_RE.match(cid) else ""
+
+
+def recorded_alarm_id(recorded, action_request):
+    """The alarm the clear job may clear: the trigger alarm the gate read, else ''.
+
+    ``recorded`` is the gate job's published gate_trigger_alarm (the runner's
+    recorded trigger for this request). It must be a plain id and equal the
+    request's correlation_id; anything else gives '', which the clear job
+    refuses. The request field alone never picks the alarm.
+    """
+    if not isinstance(recorded, str) or not ID_RE.match(recorded):
+        return ""
+    return recorded if _request(action_request).get("correlation_id") == recorded else ""
 
 
 def known_ticket_id(inputs, action_request):
@@ -252,5 +270,6 @@ class FilterModule:
             "audit_ticket_note": audit_ticket_note,
             "known_ticket_id": known_ticket_id,
             "trigger_alarm_id": trigger_alarm_id,
+            "recorded_alarm_id": recorded_alarm_id,
             "safe_device": safe_device,
         }
