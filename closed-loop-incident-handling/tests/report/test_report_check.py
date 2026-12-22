@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 import yaml
@@ -183,3 +184,25 @@ def test_check_fails_without_a_tracked_report(repo, capsys):
     assert _build(repo) == 0
     assert _check(repo) == 1
     assert "run make closed-loop-replay" in capsys.readouterr().err
+
+
+def test_index_lists_a_comparability_note_for_a_reshaped_tape_set(repo, monkeypatch):
+    """A report on a reshaped tape set says, in the index, that its counts aren't comparable."""
+    monkeypatch.setitem(report_cli.INDEX_COMPARABILITY, "2026-11-17", "Its counts aren't comparable.")
+    assert _build(repo) == 0
+    index = (repo / "results" / "README.md").read_text(encoding="utf-8")
+    assert "## Comparing reports" in index
+    assert "- 2026-11-17: Its counts aren't comparable." in index
+
+
+def test_index_has_no_comparability_section_without_a_listed_report(repo):
+    assert _build(repo) == 0
+    assert "## Comparing reports" not in (repo / "results" / "README.md").read_text(encoding="utf-8")
+
+
+def test_published_index_carries_the_2026_12_21_note():
+    """The tracked index is the generator's output, so the note survives the next replay."""
+    root = Path(report_cli.CLOSED_LOOP_ROOT)
+    index = (root / "results" / "README.md").read_text(encoding="utf-8")
+    assert f"- 2026-12-21: {report_cli.INDEX_COMPARABILITY['2026-12-21']}" in index
+    assert "reclassed write_high" in report_cli.INDEX_COMPARABILITY["2026-12-21"]

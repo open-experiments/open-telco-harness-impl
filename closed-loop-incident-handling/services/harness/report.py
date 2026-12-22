@@ -445,6 +445,16 @@ INDEX_CORRECTIONS = {
     ),
 }
 
+# Reports whose tape set changed shape, so their counts are not comparable with
+# earlier reports. Listed in the index for the same reason as corrections.
+INDEX_COMPARABILITY = {
+    "2026-12-21": (
+        "This replay uses a reshaped tape set: the interface restart was reclassed write_high, so it is "
+        "REVIEW by rule and skips the Decision call. Its Decision-path counts and false-ACT rate aren't "
+        "comparable with earlier reports."
+    ),
+}
+
 INDEX_GENERATION_NOTE = (
     "Each replay listed here used recorded Decision 2.0 labels, whatever its date: "
     "none was run against Decision 2.5 or any live model. "
@@ -495,6 +505,10 @@ def write_index(results_dir: Path) -> None:
     if corrections:
         lines += ["", "## Corrections", ""]
         lines += [f"- {d}: {INDEX_CORRECTIONS[d]}" for d in corrections]
+    comparability = [d for d in dates if d in INDEX_COMPARABILITY]
+    if comparability:
+        lines += ["", "## Comparing reports", ""]
+        lines += [f"- {d}: {INDEX_COMPARABILITY[d]}" for d in comparability]
     (results_dir / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

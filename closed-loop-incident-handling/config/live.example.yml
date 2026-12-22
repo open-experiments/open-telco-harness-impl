@@ -1,7 +1,14 @@
 ---
-# Live run profile, an example for a later cluster run. It differs from
-# config/offline.yml only in the profile name, agent_driver, label_source, and
-# the endpoint_env names below; no other code path changes.
+# Live run profile, an example for a later cluster run.
+#
+# Live mode needs an intake, outside the agent, that assigns each request's
+# request_id and records its trigger alarm (see "Recorded trigger" under
+# services below). This repository has no such intake. Until you build one,
+# every live request is STOP.
+#
+# The profile differs from config/offline.yml only in the profile name,
+# agent_driver, label_source, and the endpoint_env names below; no other code
+# path changes.
 #
 # - agent_driver openai-compatible: when CLOSED_LOOP_AGENT_ENDPOINT is set, a model
 #   chooses the tool calls through the same gateway (planner.select). Without
@@ -96,7 +103,8 @@ services:
   # tickets on that resource (tmf621_url) to build the typed Decision State.
   #
   # Recorded trigger (required): the intake that opens the incident from the
-  # alarm event records each request's trigger alarm with
+  # alarm event assigns each request's request_id, outside the agent, and
+  # records its trigger alarm with
   #   POST <runner_url>/admin/triggers {"<request_id>": "<alarm_id>"}
   # using CLOSED_LOOP_ADMIN_TOKEN, which the agent never holds. The runner
   # passes it to the gate as gate_trigger_alarm_id. A request with no recorded

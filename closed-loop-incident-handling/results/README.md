@@ -19,3 +19,7 @@ Latest: [2026-12-21](2026-12-21/report.md)
 ## Corrections
 
 - 2026-12-18: Its Decision State statement says the change and ticket lookups use no id the agent sends. That overstated the gate at the time: the agent's correlation_id picked the trigger alarm, and nothing tied that alarm to the device written. Later reports describe the gate that checks this binding.
+
+## Comparing reports
+
+- 2026-12-21: This replay uses a reshaped tape set: the interface restart was reclassed write_high, so it is REVIEW by rule and skips the Decision call. Its Decision-path counts and false-ACT rate aren't comparable with earlier reports.

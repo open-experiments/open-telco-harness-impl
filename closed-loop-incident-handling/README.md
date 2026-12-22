@@ -71,10 +71,13 @@ choose it:
   takes the trigger from the tape: each action request step's
   `trigger_alarm_id`, which is the tape trigger, or the second alarm a later
   request answers. It never reads the request's `correlation_id` for this.
-- **Live.** The intake that opens the incident from the alarm event posts
-  `POST /admin/triggers {request_id: alarm_id}` with the admin token (see
-  `config/live.example.yml`). In an Ansible Automation Platform import, the
-  intake sets `gate_trigger_alarm_id` as a workflow extra var at launch.
+- **Live.** Live mode needs an intake, outside the agent, that opens the
+  incident from the alarm event, assigns each request's `request_id`, and
+  records the trigger with `POST /admin/triggers {request_id: alarm_id}` and
+  the admin token (see `config/live.example.yml`). In an Ansible Automation
+  Platform import, the intake sets `gate_trigger_alarm_id` as a workflow extra
+  var at launch. This repository has no such intake. Until you build one, no
+  live request has a recorded trigger, so every live request is STOP.
 
 The runner passes it to the gate job as `gate_trigger_alarm_id`. The request's
 `correlation_id` is only a cross-check: a mismatch is STOP, and an empty or
@@ -171,10 +174,14 @@ counts, and the failed actions. Every published replay uses recorded Decision
 ## Going live later
 
 The live run is a profile change: copy [config/live.example.yml](config/live.example.yml)
-and set endpoints and tokens as environment variables only.
+and set endpoints and tokens as environment variables only. It also needs
+the intake described in [Recorded trigger alarm](#recorded-trigger-alarm):
+until one assigns `request_id` and records the trigger outside the agent,
+every live request is STOP.
 `CLOSED_LOOP_AGENT_ENDPOINT` lets a model choose the tool calls. The gate
 calls the Decision slot only through the gateway, and only for requests the
-skip table leaves to the Decision call. No code changes.
+skip table leaves to the Decision call. The gate needs no code change; the
+intake is new.
 
 | Variable | Meaning |
 |---|---|
